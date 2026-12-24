@@ -13,7 +13,8 @@ const at = z.iso.datetime({ offset: true }).refine((time) => {
 const count = z.number().int().nonnegative()
 const usd = z.number().nonnegative()
 const name = text(120).min(1)
-const words = text(500)
+/** What a person or a program wrote. May have tabs and line breaks. */
+const words = z.string().max(500).regex(/^(?:[^\p{Cc}\p{Cs}]|[\t\n\r])*$/u)
 
 export const RunStatus = z.enum(['running', 'waiting_for_approval', 'done', 'failed', 'stopped'])
 export const ReasonCode = z.enum([

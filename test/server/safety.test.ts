@@ -224,17 +224,28 @@ describe('a hostile node', () => {
   test('can\'t send control characters, half characters or odd dates', () => {
     const ok = (more: Record<string, unknown>) => Status.safeParse(status(more)).success
     expect(ok({ model: 'Größe 😀' })).toBe(true)
-    for (const bad of ['a\u0000b', 'a\ud800b', 'a\u001bb', 'a\u0085b', 'a\nb']) {
+    const detail = (words: string) => ok({ services: [{ name: 'a', kind: 'b', health: 'healthy', detail: words }] })
+    for (const lines of ['a\nb', 'a\r\n\tb']) {
+      expect(detail(lines), JSON.stringify(lines)).toBe(true) // Longer words may have line breaks
+      for (const more of [{ model: lines }, { commit: lines }, { can: [lines] }]) expect(ok(more), JSON.stringify(more)).toBe(false) // Names may not
+    }
+    for (const bad of ['a\u0000b', 'a\ud800b', 'a\u001bb', 'a\u0085b', 'a\u000bb', 'a\nb\u0000']) {
       expect(ok({ model: bad }), JSON.stringify(bad)).toBe(false)
       expect(ok({ commit: bad })).toBe(false)
       expect(ok({ can: [bad] })).toBe(false)
-      expect(ok({ services: [{ name: 'a', kind: 'b', health: 'healthy', detail: bad }] })).toBe(false)
+      expect(detail(bad)).toBe(false)
       expect(Changes.safeParse({ changes: [{ id: 'a', at: '2026-01-01T00:00:00Z', kind: 'tool', by: 'a', via: 'client', what: bad, before: null, after: null, reason: null }], next: null }).success).toBe(false)
       expect(NodeEvents.safeParse({ events: [{ id: RUN, at: '2026-01-01T00:00:00Z', type: 'started', data: { version: bad } }] }).success).toBe(false)
     }
     for (const [time, fine] of [['2000-01-01T00:00:00Z', true], ['2100-12-31T23:59:59Z', true], ['1999-12-31T23:59:59Z', false], ['0000-01-01T00:00:00Z', false], ['2101-01-01T00:00:00Z', false]] as const) {
       expect(ok({ started_at: time }), time).toBe(fine)
     }
+  })
+  test('a reason with line breaks is kept as it was written', async () => {
+    const reason = 'Closed for the holidays.\r\n\tBack on Monday'
+    node.answers['GET /status'] = status({ pauses: [{ agent: null, since: new Date().toISOString(), by: 'Jo', via: 'client', reason }] })
+    const { body } = await (await s.signedIn('viewer')).post('/api/nodes/shop-main/refresh')
+    expect(body).toMatchObject({ state: 'attention', status: { pauses: [{ reason }] } })
   })
   test('can\'t keep looking healthy with an answer that can\'t be kept', async () => {
     const viewer = await s.signedIn('viewer')
