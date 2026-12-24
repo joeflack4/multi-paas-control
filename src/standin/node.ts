@@ -237,6 +237,10 @@ function metrics(node: Node, query: URLSearchParams): Answer {
       stopped: count((r) => r.status === 'stopped'), refused: count((r) => r.outcome === 'refused'), cost_usd: money(sum(inside.map(cost))),
       tokens_in: sum(models.map((s) => s.tokens_in)), tokens_out: sum(models.map((s) => s.tokens_out)),
       seconds_p50: percentile(0.5), seconds_p95: percentile(0.95), tool_calls: tools.length, tool_failures: tools.filter((s) => s.error).length,
+      ...(node.data.counts ? {
+        handed_over: count((r) => r.outcome === 'handed_over'), refused_claims: count((r) => r.status === 'done' && !!r.claim_refused),
+        unconfirmed: count((r) => r.status === 'done' && r.confirmed === false),
+      } : {}),
     }
   })
   return ok({ bucket: q.bucket, points })

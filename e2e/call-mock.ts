@@ -50,8 +50,9 @@ function answers(id: string): Answers {
     runs: { now: 64, before: 58 }, done: { now: 60, before: 55 },
     rows: [
       { metric: 'refusals', now: refusals[0], before: refusals[1], word: refusals[2] },
-      { metric: 'unconfirmed', now: null, before: null, word: 'not_counted' },
-      { metric: 'handovers', now: null, before: null, word: 'not_counted' },
+      { metric: 'refused_claims', now: up ? 12 : 4, before: 3.6, word: up ? 'much_higher' : 'same' },
+      { metric: 'unconfirmed', now: 0, before: 0, word: 'same' },
+      { metric: 'handovers', now: 5, before: 5.5, word: 'same' },
       { metric: 'failures', now: 3.1, before: 3.4, word: 'same' },
       { metric: 'p50', now: 3.2, before: 3, word: 'same' },
       { metric: 'p95', now: 14, before: 7.1, word: 'higher' },

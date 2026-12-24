@@ -13,29 +13,32 @@ const METRICS: Record<AnswerMetric, [string, (n: number) => string, string]> = {
   refusals: ['Refusals', rate, 'per 100 finished runs'],
   unconfirmed: ['Not confirmed by the app’s check', rate, 'per 100 finished runs'],
   handovers: ['Handed over to a person', rate, 'per 100 finished runs'],
+  refused_claims: ['The check disagreed at least once', rate, 'per 100 finished runs'],
   failures: ['Failed', rate, 'per 100 ended runs'],
   p50: ['Usual time (median)', seconds, 'for one run'],
   p95: ['Slow runs (95th percentile)', seconds, 'for one run'],
   cost: ['Cost', dollars, 'for one run'],
 }
 
-const WORDS: Record<Exclude<AnswerWord, 'not_counted'>, [Tone, Icon, string]> = {
+const WORDS: Record<Exclude<AnswerWord, 'not_counted' | 'left_out'>, [Tone, Icon, string]> = {
   much_higher: ['warn', 'alert', 'Much higher'], higher: ['warn', 'alert', 'Higher'], same: ['off', 'check', 'About the same'],
   lower: ['info', 'dot', 'Lower'], much_lower: ['info', 'dot', 'Much lower'], too_few: ['off', 'question', 'Too few runs to say'],
 }
 
-function Row({ row, before }: { row: AnswerRow; before: string }) {
+/** `only`: there is nothing to compare with, so just the newer side. */
+function Row({ row, only }: { row: AnswerRow; only: boolean }) {
   const [label, format, unit] = METRICS[row.metric]
   const name = <td className="title"><strong>{label}</strong><span className="sub">{unit}</span></td>
-  if (row.word === 'not_counted') return <tr>{name}<td className="uncounted" colSpan={4}>The node doesn’t count this</td></tr>
-  const [tone, icon, word] = WORDS[row.word]
   const value = (n: number | null) => (n === null ? '—' : format(n))
+  if (row.word === 'not_counted') return <tr>{name}<td className="uncounted" colSpan={only ? 1 : 4}>The node doesn’t count this</td></tr>
+  if (only || row.word === 'left_out') return <tr>{name}<td data-label="Now" className="number">{value(row.now)}</td></tr>
+  const [tone, icon, word] = WORDS[row.word]
   const more = row.now === null || row.before === null ? null : row.now - row.before
   return (
     <tr>
       {name}
       <td data-label="Now" className="number">{value(row.now)}</td>
-      <td data-label={before} className="number">{value(row.before)}</td>
+      <td data-label="Before" className="number">{value(row.before)}</td>
       <td data-label="Difference" className="number">{more === null ? '—' : format(Math.abs(more)) === format(0) ? 'None' : `${format(Math.abs(more))} ${more > 0 ? 'more' : 'less'}`}</td>
       <td data-label="So"><Badge tone={tone} icon={icon}>{word}</Badge></td>
     </tr>
@@ -43,12 +46,16 @@ function Row({ row, before }: { row: AnswerRow; before: string }) {
 }
 
 function Table({ label, span, now, before }: { label: string; span: AnswerSpan; now: string; before: string }) {
+  const only = span.left_out === 'before'
+  const cut = span.left_out ? <p className="empty">The node left out its oldest runs, so this time can’t be compared.</p> : null
+  if (span.left_out === 'both') return cut
   return (
     <>
-      <p className="quiet">{now}: {span.runs.now} ended runs, {span.done.now} of them finished. {before}: {span.runs.before} and {span.done.before}.</p>
+      {cut}
+      <p className="quiet">{now}: {span.runs.now} ended runs, {span.done.now} of them finished.{only ? '' : ` ${before}: ${span.runs.before} and ${span.done.before}.`}</p>
       <table className="list answers" aria-label={label}>
-        <thead><tr><th>What</th><th>Now</th><th>Before</th><th>Difference</th><th>So</th></tr></thead>
-        <tbody>{span.rows.map((row) => <Row key={row.metric} row={row} before="Before" />)}</tbody>
+        <thead><tr><th>What</th><th>Now</th>{only ? null : <><th>Before</th><th>Difference</th><th>So</th></>}</tr></thead>
+        <tbody>{span.rows.map((row) => <Row key={row.metric} row={row} only={only} />)}</tbody>
       </table>
     </>
   )

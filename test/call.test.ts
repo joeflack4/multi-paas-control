@@ -119,23 +119,23 @@ describe('what is unusual', () => {
   test('refusals since a change, said once', () => {
     const found = unusual(points((h) => ({ refused: h <= 26 && h % 2 ? 1 : 0 })), [change('tool', 26), change('pause', 1)], now)
     expect(found).toEqual([{ metric: 'refusals', before: 0, after: 0.25, since: { at: ago(26), kind: 'tool' } }])
-    expect(unusualWords(found[0]!, () => '10:05')).toBe('Refusals went from 0% to 25% since the tool change at 10:05')
+    expect(unusualWords(found![0]!, () => '10:05')).toBe('Refusals went from 0% to 25% since the tool change at 10:05')
   })
 
   test('failures, time and cost against the week before', () => {
     const found = unusual(points((h) => (h <= 168 ? { done: 1, failed: 1, seconds_p50: 9, seconds_p95: 30, cost_usd: 0.01 } : {})), [], now)
-    expect(found.map((u) => u.metric)).toEqual(['failures', 'p50', 'p95', 'cost'])
-    expect(found.every((u) => u.since === null)).toBe(true)
+    expect(found!.map((u) => u.metric)).toEqual(['failures', 'p50', 'p95', 'cost'])
+    expect(found!.every((u) => u.since === null)).toBe(true)
   })
 
   test('unconfirmed work only where the node counts it', () => {
-    expect(unusual(points((h) => ({ unconfirmed: h <= 168 ? 1 : 0 })), [], now).map((u) => u.metric)).toEqual(['unconfirmed'])
+    expect(unusual(points((h) => ({ unconfirmed: h <= 168 ? 1 : 0 })), [], now)!.map((u) => u.metric)).toEqual(['unconfirmed'])
     expect(unusual(points(), [], now)).toEqual([])
   })
 })
 
 describe('wrong answers against the week before, and since the last change', () => {
-  const of = (p: Metrics['points'], changes = [] as ReturnType<typeof change>[]) => answers(p, { ok: true, value: changes }, now)
+  const of = (p: Metrics['points'], changes = [] as ReturnType<typeof change>[], completeFrom?: string) => answers(p, { ok: true, value: changes }, now, completeFrom)
   const row = (span: ReturnType<typeof of>['week'], metric: string) => span.rows.find((r) => r.metric === metric)!
   const since = (a: ReturnType<typeof of>) => (a.change.state === 'compared' ? a.change.span : null)!
 
@@ -144,7 +144,7 @@ describe('wrong answers against the week before, and since the last change', () 
       const { week, change: c } = of(p)
       expect(c).toEqual({ state: 'none' })
       expect(week.runs).toEqual({ now: 0, before: 0 })
-      for (const r of week.rows) expect(r).toMatchObject({ now: null, before: null, word: ['handovers', 'unconfirmed'].includes(r.metric) ? 'not_counted' : 'too_few' })
+      for (const r of week.rows) expect(r).toMatchObject({ now: null, before: null, word: ['handovers', 'unconfirmed', 'refused_claims'].includes(r.metric) ? 'not_counted' : 'too_few' })
     }
     // Runs this week only
     const { week } = of(points((h) => (h > 168 ? { done: 0, cost_usd: 0, seconds_p50: null, seconds_p95: null } : {})))
@@ -175,9 +175,54 @@ describe('wrong answers against the week before, and since the last change', () 
     expect(row(week, 'refusals')).toMatchObject({ before: 0, word: 'same' })
   })
 
-  test('unconfirmed is not counted where the node doesn’t send it, also for only one of the weeks', () => {
-    expect(row(of(points()).week, 'unconfirmed')).toEqual({ metric: 'unconfirmed', now: null, before: null, word: 'not_counted' })
-    expect(row(of(points((h) => (h <= 168 ? { unconfirmed: 1 } : {}))).week, 'unconfirmed')).toEqual({ metric: 'unconfirmed', now: 50, before: null, word: 'not_counted' })
+  test.each([['handovers', 'handed_over'], ['refused_claims', 'refused_claims'], ['unconfirmed', 'unconfirmed']] as const)('%s: a share of the finished runs, and not counted only if no hour has it', (metric, field) => {
+    expect(row(of(points()).week, metric)).toEqual({ metric, now: null, before: null, word: 'not_counted' })
+    expect(row(of(points((h) => ({ [field]: h <= 168 ? 1 : 0 }))).week, metric)).toEqual({ metric, now: 50, before: 0, word: 'much_higher' })
+    // Every second hour has it: the rate is of those hours' runs, not of all
+    expect(row(of(points((h) => (h % 2 ? { [field]: 1 } : {}))).week, metric)).toEqual({ metric, now: 50, before: 50, word: 'same' })
+    // Only one side has it: nothing to compare with, but the node does count it
+    expect(row(of(points((h) => (h <= 168 ? { [field]: 1 } : {}))).week, metric)).toEqual({ metric, now: 50, before: null, word: 'too_few' })
+    expect(row(of(points((h) => (h > 168 ? { [field]: 1 } : {}))).week, metric)).toEqual({ metric, now: null, before: 50, word: 'too_few' })
+    // So few hours have it that they say nothing
+    expect(row(of(points((h) => (h % 40 === 1 ? { [field]: 1 } : {}))).week, metric).word).toBe('too_few')
+  })
+
+  test('runs left out of the older side: no comparison, and this week is still shown', () => {
+    const { week } = of(points((h) => (h > 200 ? { done: 1, refused: 1 } : {})), [], ago(200))
+    expect(week.left_out).toBe('before')
+    expect(week.done).toEqual({ now: 336, before: 0 })
+    expect(row(week, 'refusals')).toEqual({ metric: 'refusals', now: 0, before: null, word: 'left_out' })
+    expect(row(week, 'cost')).toMatchObject({ now: expect.closeTo(0.001, 6), before: null, word: 'left_out' })
+    expect(row(week, 'handovers').word).toBe('not_counted')
+  })
+
+  test('runs left out of both sides, and a complete_from after the last hour: no rows and no numbers', () => {
+    for (const from of [ago(100), ago(-5)]) {
+      const { week } = of(points(), [], from)
+      expect(week).toMatchObject({ left_out: 'both', rows: [] })
+    }
+    expect(of(points(), [], ago(-5)).week.runs).toEqual({ now: 0, before: 0 })
+  })
+
+  test('complete_from hides only what reaches before it: a short stretch since a change can still be compared', () => {
+    const found = of(points(), [change('tool', 24)], ago(100))
+    expect(found.week.left_out).toBe('both')
+    expect(since(found).left_out).toBeUndefined()
+    expect(since(found).runs).toEqual({ now: 48, before: 48 })
+    expect(since(of(points(), [change('tool', 60)], ago(100))).left_out).toBe('before')
+    // Older than the numbers: nothing is left out
+    expect(of(points(), [], ago(400)).week.left_out).toBeUndefined()
+  })
+
+  test('“Find the fault” and the summary keep to it too', () => {
+    // Before the cut there are fewer runs and no failures, which would look like a rise
+    const cut = points((h) => (h > 168 ? { done: 1 } : { done: 1, failed: 1 }))
+    expect(unusual(cut, [], now)!.map((u) => u.metric)).toEqual(['failures'])
+    expect(unusual(cut, [], now, ago(250))).toBeNull()
+    expect(unusual(cut, [], now, ago(-5))).toBeNull()
+    const risen = points((h) => ({ refused: h <= 24 ? 1 : 0 }))
+    expect(unusual(risen, [change('tool', 24)], now, ago(100))).toMatchObject([{ metric: 'refusals', before: 0, since: { kind: 'tool' } }])
+    expect(unusual(risen, [change('tool', 24)], now, ago(40))).toBeNull()
   })
 
   test('a change 2 days ago is compared with the 2 days before it', () => {
