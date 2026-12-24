@@ -70,8 +70,8 @@ function reader(db: Db, ask: NodeClient, node: NodeRow, person: Person, now: num
     limits: () => part(async () => (await get('/limits', Limits)).limits),
     agents: () => part(() => get('/agents', Agents)),
     check: () => part(() => get('/check', Check)),
-    /** The last 14 days by the hour. */
-    metrics: () => part(async () => (await get(`/metrics?${new URLSearchParams({ from: new Date(now - 14 * DAY).toISOString(), to: new Date(now).toISOString(), bucket: 'hour' })}`, Metrics)).points),
+    /** The last 14 days by the hour, with `complete_from` if the node left some out. */
+    metrics: () => part(() => get(`/metrics?${new URLSearchParams({ from: new Date(now - 14 * DAY).toISOString(), to: new Date(now).toISOString(), bucket: 'hour' })}`, Metrics)),
   }
 }
 
@@ -102,7 +102,7 @@ export function callRoutes(ask: NodeClient) {
       return {
         failures, waiting, limits,
         timeline: { lines: await timeline(db, node.id, value(changes), only), node: changes.ok ? { ok: true, value: null } : changes },
-        answers: metrics.ok ? { ok: true, value: answers(metrics.value, changes, now) } : metrics,
+        answers: metrics.ok ? { ok: true, value: answers(metrics.value.points, changes, now, metrics.value.complete_from) } : metrics,
       }
     }),
 
@@ -117,15 +117,20 @@ export function callRoutes(ask: NodeClient) {
       if (!status.ok) return { findings: findFaults(empty, now), checked_at: new Date(now).toISOString(), not_checked: ['Everything that the node would have to answer'] }
       const r = reader(db, soon, node, person, now)
       const [check, agents, limits, failures, waiting, changes, metrics] = await Promise.all([r.check(), r.agents(), r.limits(), r.failures(), r.waiting(), r.changes(), r.metrics()])
-      const points = value(metrics)
-      const week = points?.filter((p) => Date.parse(p.at) >= now - 7 * DAY)
+      const numbers = value(metrics)
+      const found = numbers ? unusual(numbers.points, value(changes) ?? [], now, numbers.complete_from) : null
+      // What the node left out can't count, so the usual day is taken from the time that is whole
+      const since = Math.max(now - 7 * DAY, numbers?.complete_from ? Date.parse(numbers.complete_from) : 0)
+      const week = numbers?.points.filter((p) => Date.parse(p.at) >= since)
       const findings = findFaults({
         ...empty, check: value(check), agents: value(agents), limits: value(limits), failures: value(failures), waiting: value(waiting), changes: value(changes),
-        unusual: points ? unusual(points, value(changes) ?? [], now) : null,
-        usualRuns: week ? week.reduce((sum, p) => sum + p.done + p.failed + p.stopped, 0) / 7 : null,
+        unusual: found,
+        usualRuns: week && now - since >= DAY ? week.reduce((sum, p) => sum + p.done + p.failed + p.stopped, 0) / ((now - since) / DAY) : null,
       }, now)
       const parts: [string, Part<unknown>][] = [['The node’s own check', check], ['Agents and tools', agents], ['Limits', limits], ['Failed runs', failures], ['Waiting runs', waiting], ['Changes', changes], ['Numbers over time', metrics]]
-      return { findings, checked_at: new Date(now).toISOString(), not_checked: parts.filter(([, p]) => !p.ok).map(([name]) => name) }
+      const notChecked = parts.filter(([, p]) => !p.ok).map(([name]) => name)
+      if (numbers && !found) notChecked.push('The week before')
+      return { findings, checked_at: new Date(now).toISOString(), not_checked: notChecked }
     }),
 
     route('post', '/api/nodes/:node/summary', { role: 'helper' }, one, async ({ db, person }, input): Promise<Summary> => {
@@ -133,13 +138,13 @@ export function callRoutes(ask: NodeClient) {
       const now = Date.now()
       const soon = within(ask, NODE.allMs)
       const status = await readStatus(db, soon, node, person)
-      let failures = null, changes = null, points = null
+      let failures = null, changes = null, numbers = null
       if (status.ok) {
         const r = reader(db, soon, node, person, now)
         const [f, c, m] = await Promise.all([r.failures(), r.lastDay(), r.metrics()])
         failures = value(f)
         changes = value(c)
-        points = value(m)
+        numbers = value(m)
       }
       // One that is still running, or whose end nobody knows, may have been done
       const { rows: done } = await db.query<{ type: ActionRequest['type']; at: Date; sure: boolean }>(
@@ -147,7 +152,7 @@ export function callRoutes(ask: NodeClient) {
          WHERE node_id = $1 AND state IN ('done', 'unsure', 'running') AND confirmed_at > $2 ORDER BY confirmed_at`, [node.id, new Date(now - DAY)])
       const text = summaryText({
         status: status.ok ? status.value : null, problem: status.ok ? null : status.code, failures,
-        unusual: points ? unusual(points, changes?.changes ?? [], now) : null,
+        unusual: numbers ? unusual(numbers.points, changes?.changes ?? [], now, numbers.complete_from) : null,
         changes: changes && { day: changes.day, more: changes.more },
         done: done.map((a) => ({ type: a.type, at: a.at.toISOString(), sure: a.sure })),
       }, null)

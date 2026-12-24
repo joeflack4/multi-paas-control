@@ -23,6 +23,8 @@ export interface SimRun {
   steps: Step[]
   /** A running run that ends at this time. */
   next: { at: number; to: 'done' | 'stopped' | 'paused' | 'refused' | 'approved' } | null
+  /** The app's check once disagreed with "done". */
+  claim_refused?: boolean
 }
 /** `person` is the id from the pass, for what Control did. It is kept, and not sent. */
 export interface Pause { agent: string | null; since: number; by: string; via: Via; reason: string | null; person?: string }
@@ -35,6 +37,8 @@ export interface NodeData {
   version: string; commit: string; model: string
   started: number; deployed: number
   can: string[]
+  /** Does it count hand-overs, and do its agents have a check? */
+  counts: boolean
   /** What the client's own people see in their dashboard. */
   view: { parts: ViewPart[]; changed_at: number | null; by: string | null; via: Via | null }
   connection: { mode: 'full' | 'read' | 'off'; text: boolean; decisions: boolean; since: number | null; by: string | null }
@@ -243,6 +247,7 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     say: (words) => (mark ? `${words} ${mark}` : words),
     version: old ? '0.6.2' : '1.4.0', commit: random.hex(12), model: old ? 'small-1' : 'small-2',
     started: now - 9 * DAY, deployed: now - 9 * DAY,
+    counts: id !== 'tidy-homes-main',
     can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check', 'events', 'view'].includes(c)) : all,
     connection: { mode: 'full', text: false, decisions: id === 'harbor-books-main' || id === 'demo-shop-test', since: null, by: null },
     view: { parts: VIEW_PARTS.map(([id, name, shown]) => ({ id, name, shown, file_shown: shown })), changed_at: null, by: null, via: null },
@@ -320,6 +325,15 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   if (id === 'demo-shop-test') data.connection.text = true
   if (id === 'harbor-books-main') data.refused = { wrong_key: 0, too_many: 3, invalid: 0 }
   if (id === 'demo-shop-test') data.refused = { wrong_key: 0, too_many: 0, invalid: 2 }
+
+  // Some finished runs went to a person, and in some the app's check disagreed at first. At the repair firm
+  // the check disagrees far more often since the tool change. Taken from the run's id, so that all else stays as it was
+  for (const run of data.runs) {
+    if (!data.counts || run.status !== 'done' || run.outcome !== 'answered') continue
+    if (parseInt(run.id.slice(0, 4), 16) % 100 < 5) run.outcome = 'handed_over'
+    const often = run.created > now - stricterAt ? 40 : 3
+    run.claim_refused = parseInt(run.id.slice(4, 8), 16) % 100 < often
+  }
 
   data.runs.sort(newestFirst)
   data.changes.sort((a, b) => b.at - a.at)

@@ -25,7 +25,9 @@ test('refusals that rose are said in words, against the week before and since th
   await expect(since).toContainText('Much higher')
   await expect(part).toContainText('A tool change')
   await expect(part).toContainText('The node says: “Made cancel_booking of front-desk ask a person”')
-  await expect(part.getByRole('table', { name: 'Week against week' }).getByRole('row', { name: /Handed over/ })).toContainText('The node doesn’t count this')
+  const rows = part.getByRole('table', { name: 'Week against week' })
+  await expect(rows.getByRole('row', { name: /Handed over/ })).toContainText('About the same')
+  await expect(rows.getByRole('row', { name: /check disagreed/ })).toContainText('Much higher')
   await noSidewaysScroll(page)
 })
 
@@ -47,6 +49,15 @@ test('no change, too few runs, an old change, and what a node doesn’t give', a
   answers = { ok: true, value: { week, change: { state: 'none' } } }
   await page.reload()
   await expect(part).toContainText('No change to the version, a tool or a limit is known.')
+  const cost = { metric: 'cost', now: 0.002, before: null, word: 'left_out' }
+  const uncounted = { metric: 'handovers', now: null, before: null, word: 'not_counted' }
+  answers = { ok: true, value: { week: { ...week, rows: [cost, uncounted], left_out: 'before' }, change: { state: 'compared', at: new Date().toISOString(), kind: 'tool', what: 'Set a tool', span: { ...week, rows: [], left_out: 'both' } } } }
+  await page.reload()
+  await expect(part.getByText('The node left out its oldest runs, so this time can’t be compared.')).toHaveCount(2)
+  await expect(part.getByRole('table')).toHaveCount(1)
+  await expect(part.getByRole('row', { name: /Cost/ })).toContainText('$0.0020')
+  await expect(part.getByRole('row', { name: /Handed over/ })).toContainText('The node doesn’t count this')
+  await expect(part.getByRole('columnheader')).toHaveText(['What', 'Now'])
   answers = { ok: false, why: 'unsupported' }
   await page.reload()
   await expect(part).toContainText('This node’s version can’t tell.')

@@ -39,7 +39,12 @@ describe('the stories of the made-up nodes', () => {
     const { week, change } = o.answers.ok ? o.answers.value : ({} as never)
     for (const span of [week, change.state === 'compared' ? change.span : week]) {
       expect(['higher', 'much_higher']).toContain(span.rows.find((r) => r.metric === 'refusals')!.word)
-      expect(span.rows.find((r) => r.metric === 'handovers')!.word).toBe('not_counted')
+      expect(span.rows.find((r) => r.metric === 'handovers')!.word).not.toBe('not_counted')
+    }
+    expect(['higher', 'much_higher']).toContain(change.state === 'compared' && change.span.rows.find((r) => r.metric === 'refused_claims')!.word)
+    const tidy = await overview('tidy-homes-main')
+    for (const metric of ['handovers', 'refused_claims', 'unconfirmed']) {
+      expect(tidy.answers.ok && tidy.answers.value.week.rows.find((r) => r.metric === metric)!.word).toBe('not_counted')
     }
     expect((await faults('northwind-repairs-main')).findings.map((x) => x.id)).toEqual(expect.arrayContaining(['unusual.refusals', 'tools', 'read_only']))
   })
