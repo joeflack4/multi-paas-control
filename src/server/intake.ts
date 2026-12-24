@@ -4,6 +4,7 @@
  * What a sender wrote never goes into a log or an error.
  */
 import { Router, type NextFunction, type Request, type Response } from 'express'
+import { withoutReordering } from '../shared/checks.ts'
 import { NodeEvents } from '../shared/node-protocol.ts'
 import { claimed, CONTROL, isBodyOf, sha256, SITE, verifyBeforeBody, type PassClaims } from '../shared/pass.ts'
 import { SiteDelete, SitePayment, SiteRequest, type SiteRequestState } from '../shared/site-contract.ts'
@@ -44,19 +45,27 @@ function read(req: Request, limit: number): Promise<Buffer> {
   })
 }
 
-function understood<T>(body: Buffer, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } } }): T {
-  let json: unknown
-  try { json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)) } catch { throw invalid('This is not JSON') }
+/** What was sent, and a hash of it to know a repeat by. */
+function understood<T>(body: Buffer, schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false; error: { issues: { path: PropertyKey[] }[] } } }): { sent: T; hash: string } {
+  let json: unknown, before: string | undefined
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(body)
+    const cleaned = withoutReordering(text)
+    json = JSON.parse(cleaned)
+    if (cleaned !== text) before = JSON.stringify(sorted(JSON.parse(text)))
+  } catch { throw invalid('This is not JSON') }
   const parsed = schema.safeParse(json)
   if (!parsed.success) {
     // Unknown names come from the sender, and zod gives those only in its message. A path has names of ours, and numbers
     const fields = [...new Set(parsed.error.issues.map((i) => i.path.map(String).join('.')).filter((f) => /^[\w.]{1,80}$/.test(f)))].slice(0, 20)
     throw invalid('Something is missing or wrong', fields)
   }
-  return parsed.data
+  // The same for the same contents, whatever the order of the fields was: the schema puts them in its own order.
+  // If something was removed, it's of what came: two that differ only in that are not the same
+  return { sent: parsed.data, hash: sha256(before ?? JSON.stringify(parsed.data)) }
 }
-/** The same for the same contents, whatever the order of the fields was: the schema puts them in its own order. */
-const contentsHash = (value: unknown) => sha256(JSON.stringify(value))
+const sorted = (value: unknown): unknown => Array.isArray(value) ? value.map(sorted)
+  : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)).map(([key, part]) => [key, sorted(part)])) : value
 
 type Who = 'site' | 'node'
 interface From { iss: string; kid: string }
@@ -87,16 +96,16 @@ type Kept = { was: 'new' | 'same' | 'different' | 'unknown' }
 const different = (what: string) => new No(409, 'different', `This ${what} was sent before with other contents`)
 
 async function takeRequest(db: Db, body: Buffer, { kid }: From): Promise<Answer> {
-  const sent = understood(body, SiteRequest)
+  const { sent, hash } = understood(body, SiteRequest)
   const kept = await call<Kept>(db, 'SELECT intake_request($1, $2, $3, $4, $5, $6, $7) AS was',
-    [kid, sent.request_id, sent.customer_id, sent.kind, sent, contentsHash(sent), new Date(sent.created_at)])
+    [kid, sent.request_id, sent.customer_id, sent.kind, sent, hash, new Date(sent.created_at)])
   if (kept!.was === 'different') throw different('request_id')
   return [kept!.was === 'new' ? 201 : 200, await stateOf(db, sent.request_id)]
 }
 
 async function takePayment(db: Db, body: Buffer, { kid }: From): Promise<Answer> {
-  const sent = understood(body, SitePayment)
-  const kept = await call<Kept>(db, 'SELECT intake_payment($1, $2, $3, $4, $5, $6) AS was', [kid, sent.event_id, sent.customer_id, sent, contentsHash(sent), new Date(sent.at)])
+  const { sent, hash } = understood(body, SitePayment)
+  const kept = await call<Kept>(db, 'SELECT intake_payment($1, $2, $3, $4, $5, $6) AS was', [kid, sent.event_id, sent.customer_id, sent, hash, new Date(sent.at)])
   if (kept!.was === 'different') throw different('event_id')
   if (kept!.was === 'unknown') throw new No(404, 'not_found', 'This customer is not known')
   return [kept!.was === 'new' ? 201 : 200, { event_id: sent.event_id, taken: true }]
@@ -104,15 +113,15 @@ async function takePayment(db: Db, body: Buffer, { kid }: From): Promise<Answer>
 
 /** Only writes down the wish. The database deletes in the same step (migrations/005_site_delete.sql). */
 async function takeDelete(db: Db, body: Buffer, { kid }: From): Promise<Answer> {
-  const sent = understood(body, SiteDelete)
-  const kept = await call<Kept>(db, 'SELECT intake_delete($1, $2, $3, $4, $5, $6) AS was', [kid, sent.delete_id, sent.customer_id, sent.request_id, contentsHash(sent), new Date(sent.at)])
+  const { sent, hash } = understood(body, SiteDelete)
+  const kept = await call<Kept>(db, 'SELECT intake_delete($1, $2, $3, $4, $5, $6) AS was', [kid, sent.delete_id, sent.customer_id, sent.request_id, hash, new Date(sent.at)])
   if (kept!.was === 'different') throw different('delete_id')
   return [200, { delete_id: sent.delete_id, taken: true }]
 }
 
 /** Keeps each event once. With the connection off, only word of the connection itself is taken. Nothing here ever asks or changes a node. */
 async function takeEvents(db: Db, body: Buffer, { iss, kid }: From): Promise<Answer> {
-  const { events } = understood(body, NodeEvents)
+  const { sent: { events } } = understood(body, NodeEvents)
   const known = events.map(({ id, at, type, data }, i) => {
     const kept = knownData(type, data)
     if (!kept) throw invalid('Something is missing or wrong', [`events.${i}.data`])

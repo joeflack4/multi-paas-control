@@ -12,12 +12,18 @@ export const At = z.iso.datetime({ offset: true }).refine((time) => {
 }, 'must be between 2000 and 2100, at most 14 hours from UTC')
 
 /**
- * One line. No control characters, no half characters (a database refuses some of them), and no format characters:
- * those can't be seen, and can turn the order of the letters around them.
+ * JSON from outside without the nine characters that reorder the text around them (U+202A to U+202E, U+2066 to U+2069), written plainly
+ * or as an escape. Every other format character stays: emoji, Persian and others need joiners and direction marks.
+ * Works on the text before it's parsed, so it's the same for names, values and however deep they lie. Escapes are read one by one:
+ * in `\\u202e` the first backslash belongs to the second, and that one is no such character.
  */
-export const LINE = /^[^\p{Cc}\p{Cs}\p{Cf}\p{Zl}\p{Zp}]*$/u
+export const withoutReordering = (json: string) =>
+  json.replace(/\\(?:u(?:202[a-e]|206[6-9])|[^])|[\u202A-\u202E\u2066-\u2069]/gi, (found) => (/^\\(?!u(?:202[a-e]|206[6-9])$)/i.test(found) ? found : ''))
+
+/** One line. No control characters, and no half characters: a database refuses some of them. */
+export const LINE = /^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]*$/u
 /** The same, with tabs and line breaks. */
-export const LINES = /^(?:[^\p{Cc}\p{Cs}\p{Cf}]|[\t\n\r])*$/u
+export const LINES = /^(?:[^\p{Cc}\p{Cs}]|[\t\n\r])*$/u
 
 /**
  * What a map of ours has under this key, or undefined. Every key that somebody else chose goes through here:
