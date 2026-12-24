@@ -25,7 +25,7 @@ function Actions({ node, run }: { node: NodeLine; run: Run }) {
   const live = run.status === 'running' || run.status === 'waiting_for_approval'
   if (node.state === 'switched_off' || (!live && !open)) return null
   if (!can(node, 'stop')) return <p className="quiet">This node’s version can’t stop runs.</p>
-  const why = whyNot(node, person)
+  const why = run.stopping ? 'It was already asked to stop.' : whyNot(node, person)
   return (
     <div className="actions">
       {live ? <button type="button" className="danger" disabled={!!why} aria-describedby={why ? 'why-not' : undefined} onClick={() => setOpen(true)}>Stop this run</button> : null}
@@ -73,7 +73,7 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
   return (
     <>
       <div className="statusline">
-        <RunBadge status={run.status} />
+        <RunBadge status={run.status} stopping={run.stopping} />
         {run.reason_code ? <strong>{reason(run.reason_code)}</strong> : null}
         {run.waiting_for ? <span>A person has to decide about <code>{run.waiting_for}</code></span> : null}
       </div>

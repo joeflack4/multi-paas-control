@@ -33,7 +33,7 @@ export const sentence = (code: string) => {
 export const REASONS: Record<string, string> = {
   cost_limit_run: 'Cost limit for one run', cost_limit_day: 'Cost limit for the day', cost_limit_company: 'Cost limit for the company',
   too_many_steps: 'Too many steps', model_unreachable: 'Model unreachable', model_error: 'Model error', tool_failed: 'A tool failed',
-  tool_unsure: 'A change may or may not have been made', check_failed: 'A check failed', cut_off: 'Cut off', stopped_by_person: 'Stopped by a person',
+  tool_unsure: 'A change may or may not have been made', check_failed: 'A check failed', cut_off: 'Cut off', stopped_by_person: 'Stopped by a person', paused: 'The agent was paused',
   refused: 'Refused', other: 'Other',
 }
 export const reason = (code: string) => REASONS[code] ?? sentence(code)

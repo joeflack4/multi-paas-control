@@ -44,8 +44,8 @@ const RUNS: Record<Run['status'], [Tone, Icon, string]> = {
   failed: ['bad', 'cross', 'Failed'],
   stopped: ['off', 'pause', 'Stopped'],
 }
-export function RunBadge({ status }: { status: Run['status'] }) {
-  const [tone, icon, word] = RUNS[status]
+export function RunBadge({ status, stopping }: { status: Run['status']; stopping: boolean }) {
+  const [tone, icon, word] = stopping ? (['warn', 'pause', 'Stopping'] as const) : RUNS[status]
   return <Badge tone={tone} icon={icon}>{word}</Badge>
 }
 

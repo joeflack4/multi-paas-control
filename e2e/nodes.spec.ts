@@ -174,6 +174,21 @@ test('the record: filters, check, and a node’s own lines', async ({ page }) =>
   await expect(page.getByText('Nothing was changed')).toHaveCount(0)
 })
 
+test('a run that was asked to stop can’t be asked again', async ({ page }) => {
+  const mock = await serve(page)
+  const run = mock.world.runs['harbor-books-main']!.find((r) => r.status === 'running')!
+  run.stopping = true
+  await page.goto(`/nodes/harbor-books-main/runs/${run.id}`)
+  await expect(page.getByText('Stopping', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop this run' })).toBeDisabled()
+})
+
+test('a pause says who made it', async ({ page }) => {
+  await serve(page)
+  await page.goto('/nodes/tidy-homes-main')
+  await expect(page.getByText('All agents are paused by Jo Park at the client')).toBeVisible()
+})
+
 test('a viewer can only look', async ({ page }) => {
   const mock = await serve(page)
   mock.world.person!.role = 'viewer'

@@ -34,7 +34,7 @@ export function NodeBanners({ node }: { node: NodeLine }) {
       ) : null}
       {status?.pauses.map((pause) => (
         <Notice key={pause.agent ?? 'all'} tone="warn">
-          <strong>{pause.agent ? `Agent “${pause.agent}” is paused` : 'All agents are paused'}</strong> by {pause.by}, <Time at={pause.since} />.
+          <strong>{pause.agent ? `Agent “${pause.agent}” is paused` : 'All agents are paused'}</strong> by {pause.by}{pause.via === 'client' ? ' at the client' : ''}, <Time at={pause.since} />.
           {pause.reason ? ` Reason: ${pause.reason}` : ''}
         </Notice>
       ))}
