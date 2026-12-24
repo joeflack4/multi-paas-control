@@ -1,6 +1,7 @@
 /** Each agent and its tools: pause, resume, make a tool stricter, and back to what the file says. */
 import { useState } from 'react'
 import type { ActionRequest, Agents as Data, NodeLine, Person } from '../../../shared/api.ts'
+import { named } from '../../../shared/quote.ts'
 import { useSession } from '../../data/auth.ts'
 import { useAgents } from '../../data/limits.ts'
 import { blocked } from '../../data/may.ts'
@@ -8,6 +9,7 @@ import { can } from '../../data/nodes.ts'
 import { ActionDialog } from '../../ui/ActionDialog.tsx'
 import { Badge } from '../../ui/Badge.tsx'
 import { ErrorBox, Skeleton } from '../../ui/basics.tsx'
+import { Says } from '../../ui/Says.tsx'
 import { ClientTime, Time } from '../../ui/Time.tsx'
 import { useNodeContext } from './Node.tsx'
 
@@ -24,8 +26,8 @@ function Mode({ mode }: { mode: Tool['mode'] }) {
 function PauseLine({ pause, zone }: { pause: Pauses[number]; zone: string | null }) {
   return (
     <p>
-      {pause.agent ? 'Paused' : 'All agents are paused'} by {pause.by}, {pause.via === 'client' ? 'at the client' : pause.via === 'control' ? 'from Control' : 'by the node itself'}, <Time at={pause.since} />.
-      {pause.reason ? ` Reason: ${pause.reason}` : ''}
+      {pause.agent ? 'Paused' : 'All agents are paused'} by {named(pause.by)}, {pause.via === 'client' ? 'at the client' : pause.via === 'control' ? 'from Control' : 'by the node itself'}, <Time at={pause.since} />.
+      {pause.reason ? <> <Says words="The node says why">{pause.reason}</Says></> : null}
       <ClientTime at={pause.since} zone={zone} />
     </p>
   )
@@ -43,7 +45,7 @@ function ToolRow({ agent, tool, node, person, ask }: Rights & { agent: string; t
   if (tool.mode !== tool.file_mode) offered.push(['Back to the file', null, LOOSE[tool.file_mode] > LOOSE[tool.mode]])
   return (
     <tr>
-      <td className="title"><strong>{tool.title}</strong><span className="sub"><code>{tool.name}</code></span></td>
+      <td className="title"><strong>{named(tool.title)}</strong><span className="sub"><code>{tool.name}</code></span></td>
       <td data-label="Changes things">{tool.changes ? 'Yes' : 'No'}</td>
       <td data-label="The file says">{MODES[tool.file_mode]}</td>
       <td data-label="Holds now"><Mode mode={tool.mode} /></td>

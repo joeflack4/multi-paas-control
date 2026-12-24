@@ -1,20 +1,16 @@
 /** What Control and a node say to each other. The words are in docs/node-protocol.md. */
 import { z } from 'zod'
+import { At as at, LINE, LINES } from './checks.ts'
 
 export const PROTOCOL = 1
 export const PASS_SECONDS = 60
 
-/** One line. No control characters, and no half characters: a database refuses some of them. */
-const text = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Cs}]*$/u)
-const at = z.iso.datetime({ offset: true }).refine((time) => {
-  const ms = Date.parse(time)
-  return ms >= Date.UTC(2000, 0) && ms < Date.UTC(2101, 0)
-}, 'must be between 2000 and 2100')
+const text = (max: number) => z.string().max(max).regex(LINE)
 const count = z.number().int().nonnegative()
 const usd = z.number().nonnegative()
 const name = text(120).min(1)
 /** What a person or a program wrote. May have tabs and line breaks. */
-const words = z.string().max(500).regex(/^(?:[^\p{Cc}\p{Cs}]|[\t\n\r])*$/u)
+const words = z.string().max(500).regex(LINES)
 
 export const RunStatus = z.enum(['running', 'waiting_for_approval', 'done', 'failed', 'stopped'])
 export const ReasonCode = z.enum([
@@ -71,7 +67,7 @@ export const Step = z.object({
   arguments_chars: count.nullable(), result_chars: count.nullable(), text_chars: count.nullable(), error: z.boolean().nullable(),
 })
 export const Run = RunLine.extend({
-  request_id: name, message_chars: count, answer_chars: count.nullable(), tools: z.record(z.string(), z.enum(['ask', 'off'])),
+  request_id: name, message_chars: count, answer_chars: count.nullable(), tools: z.record(name, z.enum(['ask', 'off'])),
   approval: z.object({ id: name, tool: name, title: name, arguments_chars: count, evidence: z.array(z.object({ ok: z.boolean() })) }).nullable(),
   steps: z.array(Step).max(500),
   /** May it be retried? If not, why. The node decides again when asked. */
@@ -143,6 +139,24 @@ export const NodeEvents = z.strictObject({
     data: z.record(text(40), z.union([words, z.number(), z.boolean(), z.null()])),
   })).min(1).max(100),
 })
+
+/**
+ * What each type of event may hold, as in docs/node-protocol.md. A field that isn't named here is left out when it comes in,
+ * so that no text of a user gets in by mistake. One that is here has to be a value we know.
+ */
+const some = name.nullish()
+const limitEvent = z.object({ limit: LimitName, used: usd, value: usd }).partial()
+const serviceEvent = z.object({ service: some, detail: words.nullish() })
+export const EventData = {
+  started: z.object({ version: some, commit: text(64).nullish() }),
+  run_failed: z.object({ run: some, agent: some, reason_code: ReasonCode.nullish() }),
+  run_waiting: z.object({ run: some, agent: some, tool: some }),
+  limit_near: limitEvent, limit_reached: limitEvent,
+  service_unhealthy: serviceEvent, service_healthy: serviceEvent,
+  // Decides whether anything else is taken from this node, so it has to be said
+  connection_changed: z.object({ mode: ConnectionMode }),
+  changed: z.object({ id: some, kind: Change.shape.kind.nullish(), by: some, via: Via.nullish(), what: words.nullish(), before: words.nullish(), after: words.nullish(), reason: words.nullish() }),
+} satisfies Record<z.infer<typeof EventType>, z.ZodType>
 
 export type Status = z.infer<typeof Status>
 export type RunLine = z.infer<typeof RunLine>

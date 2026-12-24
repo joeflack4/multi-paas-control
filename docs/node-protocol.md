@@ -12,7 +12,7 @@ Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signat
 4. **The client can switch it off at the node.** No request from Control can switch it on, and there is no address for it.
 5. Control can never make a tool looser than the agents file, or raise a limit above the ceiling set at the node.
 6. No message text in any answer or event, except from the one address that is for it.
-7. Names are one line; longer words, such as a reason or a detail, may have line breaks and tabs. Neither has other control characters or half characters. Dates are between 2000 and 2100. Otherwise Control takes the whole answer as one that makes no sense.
+7. Names are one line; longer words, such as a reason or a detail, may have line breaks and tabs. Neither has other control characters, half characters or characters that can't be seen (Unicode `Cf`, such as zero-width ones and ones that turn the direction). Dates are between 2000 and 2100, with an offset of at most 14 hours. Lists and objects lie at most 64 deep in each other. An answer about one run has that run's `id`, and the state has the node's own id. Otherwise Control takes the whole answer as one that makes no sense.
 8. Unknown fields in an answer are ignored. Unknown fields in a request body are refused.
 
 ## Keys
@@ -143,7 +143,7 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 | `connection_changed` | `mode`. No `changed` beside it |
 | `changed` | The line of `GET /changes`, without `at` |
 
-- At most 100 events and 64 KB. Control ignores an `id` it has. Events are a hint: Control never acts on a node because of one.
+- At most 100 events and 64 KB. Control ignores an `id` it has. It takes up to 20,000 new ones a day for each key (then 429 until the next day, UTC), and keeps them 90 days, up to 20,000 for each node. A `data` with a value that isn't in the table, such as an unknown `mode`, is refused with 422; an unknown `reason_code` counts as `other`. Events are a hint: Control never acts on a node because of one.
 - Answer: 200 with `{"taken", "refused"}`, how many were new and how many came while the connection was off. If all were refused for that, 403 `switched_off`. Otherwise the errors of the [site's contract](site-contract.md#errors). An event that is refused shouldn't be sent again.
 - Control keeps only the fields named above, and drops others.
 - With `connection: off`, the node sends one last `connection_changed`, then nothing.

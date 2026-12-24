@@ -1,14 +1,17 @@
 import { Link } from 'react-router'
 import type { Problem } from '../../shared/api.ts'
+import { quote } from '../../shared/quote.ts'
 import { PROBLEM_STATES, useHome } from '../data/clients.ts'
 import { worstFirst } from '../data/nodes.ts'
 import { useSession } from '../data/auth.ts'
 import { KINDS, useSeen } from '../data/requests.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { StateBadge } from '../ui/Badge.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { CallList } from '../ui/CallList.tsx'
 import { Payment } from '../ui/Payment.tsx'
 import { Time } from '../ui/Time.tsx'
+import { Skipped } from './Requests.tsx'
 
 export function Home() {
   const home = useHome()
@@ -26,7 +29,7 @@ export function Home() {
         <>
           {/* Open alerts go here, above the rest, when they exist. */}
           {data.deletions?.length ? (
-            <section>
+            <Boundary on={data}><section>
               <h2>Deleted by the site</h2>
               <p className="quiet">These customers are clients, so their nodes stay as they are. Ask the client what they want.</p>
               {seen.error ? <ErrorBox error={seen.error} /> : null}
@@ -39,25 +42,28 @@ export function Home() {
                   </li>
                 ))}
               </ul>
-            </section>
+              {data.deletions_more ? <p>There are more. They show here when you have ticked these off.</p> : null}
+            </section></Boundary>
           ) : null}
           {data.requests ? (
-            <section>
+            <Boundary on={data}><section>
               <h2>New requests from the site</h2>
               {data.requests.length ? (
                 <ul className="cards">
                   {data.requests.map((r) => (
                     <li key={r.request_id}>
-                      <p><Link to={`/requests/${r.request_id}`} className="typed"><strong>{r.company ?? r.contact_name ?? r.contact_email}</strong></Link>: {KINDS[r.kind].toLowerCase()}</p>
+                      <p>{KINDS[r.kind]}. The customer wrote: <Link to={`/requests/${r.request_id}`} className="typed"><strong>{quote(r.company ?? r.contact_name ?? r.contact_email)}</strong></Link></p>
                       <p><Payment payment={r.payment} /></p>
                       <p className="quiet">Came <Time at={r.received_at} /></p>
                     </li>
                   ))}
                 </ul>
-              ) : <p className="empty">No new request.</p>}
-            </section>
+              ) : data.requests_skipped ? null : <p className="empty">No new request.</p>}
+              <Skipped count={data.requests_skipped} />
+              {data.requests_more ? <p><Link to="/requests?state=received">There are more: see all new requests</Link></p> : null}
+            </section></Boundary>
           ) : null}
-          <section>
+          <Boundary on={data}><section>
             <h2>Waiting for a person</h2>
             {data.waiting.length ? (
               <ul className="cards">
@@ -72,8 +78,8 @@ export function Home() {
                 ))}
               </ul>
             ) : <p className="empty">No run waits for a person.</p>}
-          </section>
-          <section>
+          </section></Boundary>
+          <Boundary on={data}><section>
             <h2>Nodes that need a look</h2>
             {data.nodes.length ? (
               <ul className="cards">
@@ -85,8 +91,8 @@ export function Home() {
                 ))}
               </ul>
             ) : <p className="empty">Every node was healthy when last asked.</p>}
-          </section>
-          <section>
+          </section></Boundary>
+          <Boundary on={data}><section>
             <h2>Clients with open problems</h2>
             {byClient.size ? (
               <ul className="cards">
@@ -100,11 +106,11 @@ export function Home() {
                 ))}
               </ul>
             ) : <p className="empty">No open problem.</p>}
-          </section>
-          <section>
+          </section></Boundary>
+          <Boundary on={data}><section>
             <h2>Calls in the last 7 days</h2>
             {data.calls.length ? <CallList calls={data.calls} named /> : <p className="empty">No calls.</p>}
-          </section>
+          </section></Boundary>
         </>
       ) : null}
     </>

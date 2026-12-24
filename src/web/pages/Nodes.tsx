@@ -4,6 +4,7 @@ import { plainWords } from '../data/api.ts'
 import { useNodes, useRefresh, worstFirst } from '../data/nodes.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { Badge, StateBadge } from '../ui/Badge.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { Hint } from '../ui/Hint.tsx'
 import { Cost } from '../ui/Cost.tsx'
 import { Time } from '../ui/Time.tsx'
@@ -76,7 +77,7 @@ export function Nodes() {
               <th><span className="hidden">Actions</span></th>
             </tr>
           </thead>
-          <tbody>{shown.map((node) => <Row key={node.id} node={node} />)}</tbody>
+          <tbody>{shown.map((node) => <Boundary key={node.id} row={9} what={`${node.client_name}, ${node.label}`} on={node}><Row node={node} /></Boundary>)}</tbody>
         </table>
       ) : null}
     </>

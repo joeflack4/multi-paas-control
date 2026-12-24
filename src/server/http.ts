@@ -1,19 +1,17 @@
 import type { Express, NextFunction, Request, RequestHandler, Response } from 'express'
 import type { z } from 'zod'
-import type { ApiError, Code, Person } from '../shared/api.ts'
-import { network } from './addresses.ts'
+import type { ApiError, Person } from '../shared/api.ts'
 import { checkCallView } from './call-view.ts'
 import type { Config } from './config.ts'
 import type { Client, Db } from './db.ts'
+import { counter } from './limiter.ts'
 import { addLine, type NewLine } from './record.ts'
+import { Refused } from './refused.ts'
 import { mayUse, type Rule } from './rights.ts'
 import { findSession, type SessionRow } from './sessions.ts'
 
-/** An answer that isn't the good one. `message` has no full stop at the end: that's added.
- * It's for the person, so it never holds what a node or a user wrote. */
-export class Refused extends Error {
-  constructor(readonly status: number, readonly code: z.infer<typeof Code>, message: string, readonly fields?: string[]) { super(message) }
-}
+export { limiter } from './limiter.ts'
+export { Refused }
 
 /** Writes a refusal in the record. At most a few a minute for each person and kind, so that nobody can fill it. */
 export type Note = (line: Omit<NewLine, 'outcome'>, db?: Client) => Promise<void>
@@ -98,25 +96,5 @@ export function onError(config: Config) {
     console.error('failed', req.method, req.route?.path ?? 'no route', name ?? 'Error', code ?? '')
     if (config.dev) console.error(error)
     fail(res, 500, { error: 'Something went wrong in Control', code: 'failed' })
-  }
-}
-
-/** Counts for each key, from 1, again every minute. In memory: Control is one process. */
-function counter() {
-  let start = 0
-  const seen = new Map<string, number>()
-  return (key: string) => {
-    const now = Date.now()
-    if (now - start >= 60_000) { start = now; seen.clear() }
-    const count = (seen.get(key) ?? 0) + 1
-    seen.set(key, count)
-    return count
-  }
-}
-/** So many tries in a minute for each address. */
-export function limiter(perMinute: number) {
-  const count = counter()
-  return (ip: string) => {
-    if (count(network(ip)) > perMinute) throw new Refused(429, 'too_many', 'Too many tries. Wait a minute')
   }
 }

@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
 import type { NodeLine, Run, RunText } from '../../shared/api.ts'
+import { named, quote } from '../../shared/quote.ts'
 import { chars, duration, reason, sentence, usd, whole } from '../data/format.ts'
 import { useNode, useRefresh } from '../data/nodes.ts'
 import { Mark, useHidden } from '../data/view.tsx'
 import { useRun } from '../data/runs.ts'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, RunBadge } from '../ui/Badge.tsx'
+import { Says } from '../ui/Says.tsx'
 import { ClientTime, Time } from '../ui/Time.tsx'
 import { NodeBanners } from './node/Banners.tsx'
 import { useFreshNode } from './node/Node.tsx'
@@ -31,14 +33,14 @@ function Step({ step, words }: { step: Run['steps'][number]; words: RunText['ste
         <p className="what">
           <strong>{sentence(step.kind)}</strong>
           {step.tool ? <code>{step.tool}</code> : null}
-          {step.refused ? <Badge tone="bad" icon="cross">Refused{step.by ? ` by ${step.by}` : ''}</Badge> : null}
-          {step.approved === true ? <Badge tone="good" icon="check">Approved{step.by ? ` by ${step.by}` : ''}</Badge> : null}
-          {step.approved === false && !step.refused ? <Badge tone="bad" icon="cross">Not approved{step.by ? `, by ${step.by}` : ''}</Badge> : null}
+          {step.refused ? <Badge tone="bad" icon="cross">Refused{step.by ? ` by ${named(step.by)}` : ''}</Badge> : null}
+          {step.approved === true ? <Badge tone="good" icon="check">Approved{step.by ? ` by ${named(step.by)}` : ''}</Badge> : null}
+          {step.approved === false && !step.refused ? <Badge tone="bad" icon="cross">Not approved{step.by ? `, by ${named(step.by)}` : ''}</Badge> : null}
           {step.error ? <Badge tone="bad" icon="alert">Error</Badge> : null}
           <span className="quiet when"><Time at={step.at} /></span>
         </p>
-        {step.rule ? <p>Rule: {step.rule}</p> : null}
-        {step.outcome ? <p>Outcome: {sentence(step.outcome)}</p> : null}
+        {step.rule ? <p><Says words="The rule, as the node says">{step.rule}</Says></p> : null}
+        {step.outcome ? <p>Outcome: {named(sentence(step.outcome))}</p> : null}
         {lengths.length ? <p className="quiet">{lengths.join(' · ')}</p> : null}
         {numbers.length ? <p className="quiet">{numbers.join(' · ')}</p> : null}
         <UsersText label="The model’s words" value={words?.text} />
@@ -75,17 +77,17 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
       {run.approval ? (
         <section className="box">
           <h2>Waiting for approval</h2>
-          <p><strong>{run.approval.title}</strong> · tool <code>{run.approval.tool}</code></p>
+          <p><Says words="The node says what it wants to do">{run.approval.title}</Says> · tool <code>{run.approval.tool}</code></p>
           <p className="quiet">
             {chars('Arguments', run.approval.arguments_chars)}
           </p>
           <p>{facts.length ? <><strong>{yes}</strong> {yes === 1 ? 'fact supports' : 'facts support'} it, <strong>{facts.length - yes}</strong> {facts.length - yes === 1 ? 'doesn’t' : 'don’t'}.</> : 'The node gave no facts about it.'}</p>
           <UsersText label="Arguments" value={text?.approval?.arguments} />
-          {text?.approval?.evidence.map((e, i) => <UsersText key={i} label={`${e.ok ? 'Supports' : 'Does not support'}: ${e.check}`} value={e.detail} />)}
+          {text?.approval?.evidence.map((e, i) => <UsersText key={i} label={`${e.ok ? 'Supports' : 'Does not support'}: ${quote(e.check)}`} value={e.detail} />)}
         </section>
       ) : null}
       <Facts items={[
-        ['Agent', `${run.agent} ${run.agent_version}`],
+        ['Agent', `${named(run.agent)} ${named(run.agent_version)}`],
         ['Model', run.model],
         ['Company', run.org_id],
         ['User', run.user_id],
@@ -95,7 +97,7 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         ['Cost', <>{usd(run.cost_usd)} <Mark show={hidden('cost_run')} /></>],
         ['Tokens', <>{whole(run.tokens_in)} in, {whole(run.tokens_out)} out <Mark show={hidden('tokens')} /></>],
         ['Model calls', run.model_calls],
-        ['Outcome', run.outcome ? sentence(run.outcome) : '—'],
+        ['Outcome', run.outcome ? named(sentence(run.outcome)) : '—'],
         ['Confirmed', run.confirmed === null ? '—' : run.confirmed ? 'Yes' : 'No'],
         ['Text', <>{chars('Message', run.message_chars)}{run.answer_chars !== null ? <span className="sub">{chars('Answer', run.answer_chars)}</span> : null}</>],
         ['Tools made stricter', restricted.length ? restricted.map(([tool, mode]) => `${tool}: ${mode}`).join(', ') : 'None'],

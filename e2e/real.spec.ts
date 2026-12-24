@@ -131,7 +131,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   await asked.getByRole('button', { name: 'Pause support' }).click()
   await expect(asked).toContainText('Done.')
   await asked.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('region', { name: 'Agent support' })).toContainText('Paused by Sam Rivers, from Control')
+  await expect(page.getByRole('region', { name: 'Agent support' })).toContainText('Paused by “Sam Rivers”, from Control')
   await page.getByRole('link', { name: 'Overview' }).click()
   await expect(page.getByRole('region', { name: 'What changed?' })).toContainText('Paused support')
   await page.getByRole('link', { name: 'Agents and tools' }).click()
@@ -151,7 +151,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   await asked.getByRole('button', { name: 'Change what the client sees' }).click()
   await expect(asked).toContainText('Done.')
   await asked.getByRole('button', { name: 'Close' }).click()
-  await expect(sees).toContainText('Last changed by Sam Rivers, from Control')
+  await expect(sees).toContainText('Last changed by “Sam Rivers”, from Control')
   await expect(page.getByRole('region', { name: 'What changed?' })).toContainText('Changed what the client sees. Shown: cost in total and by day')
 
   await page.goto('/clients/harbor-books')

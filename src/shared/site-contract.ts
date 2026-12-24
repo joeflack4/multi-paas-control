@@ -1,9 +1,9 @@
 /** What the public site hands over. The words are in docs/site-contract.md. */
 import { z } from 'zod'
+import { At as at, LINE, LINES } from './checks.ts'
 
-const at = z.iso.datetime({ offset: true })
 const hex32 = z.string().regex(/^[0-9a-f]{32}$/)
-const line = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}]*$/u)
+const line = (max: number) => z.string().trim().min(1).max(max).regex(LINE)
 
 export const Payment = z.strictObject({
   provider: line(40), customer_ref: line(200), subscription_ref: line(200).nullable(), status: z.enum(['none', 'trial', 'paid', 'failed']),
@@ -14,7 +14,7 @@ export const SiteRequest = z.strictObject({
   company: line(200).nullable(), contact_name: line(200).nullable(), contact_email: z.email().max(254), contact_email_verified: z.boolean(),
   plan: line(60).nullable(), payment: Payment.nullable(),
   node: z.strictObject({
-    name: line(60), region: z.enum(['any', 'us', 'eu', 'uk', 'other']).nullable(), use: z.string().max(2000),
+    name: line(60), region: z.enum(['any', 'us', 'eu', 'uk', 'other']).nullable(), use: z.string().max(2000).regex(LINES),
     expected_use: z.enum(['trying', 'small', 'medium', 'large', 'unsure']),
     sensitive_data: z.enum(['none', 'personal', 'financial', 'health', 'unsure']),
   }).nullable(),

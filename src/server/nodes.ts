@@ -37,13 +37,22 @@ function toLine(row: NodeRow, hint?: NodeHint): NodeLine {
     hint: hint ?? null,
   }
 }
-const withHint = async (db: Client, id: string) => toLine(await getNode(db, id), (await hints(db, id)).get(id))
+/** If something here can't be shown, the node is still in the list, and says so. */
+function safeLine(row: NodeRow, hint?: NodeHint): NodeLine {
+  try { return toLine(row, hint) } catch {
+    return {
+      id: row.id, client_id: row.client_id, client_name: row.client_name, time_zone: row.time_zone, label: row.label, environment: row.environment, host: '?', region: row.region, database: row.database,
+      state: 'unknown', why: 'What Control keeps about this node can\'t be shown', status: null, seen_at: null, tried_at: null, switched_off_since: null, hint: null,
+    }
+  }
+}
+const withHint = async (db: Client, id: string) => safeLine(await getNode(db, id), (await hints(db, id)).get(id))
 
 /** The list, from the database. Never wakes a node. */
 export async function listNodes(db: Client, client: string | null): Promise<NodeLine[]> {
   const { rows } = await db.query<NodeRow>(`${SELECT} WHERE $1::text IS NULL OR n.client_id = $1 ORDER BY c.name, n.label, n.id`, [client])
   const said = await hints(db)
-  return rows.map((row) => toLine(row, said.get(row.id)))
+  return rows.map((row) => safeLine(row, said.get(row.id)))
 }
 
 /**
@@ -74,7 +83,7 @@ async function writeAnswer(db: Db, nodeId: string, answer: NodeAnswer<unknown>, 
   }
 }
 /** These say something about the node, whatever was asked. A wrong answer to one question doesn't. */
-export const aboutNode = (answer: NodeAnswer<unknown>) => !answer.ok && ['switched_off', 'unreachable', 'wrong_pass', 'node_fault'].includes(answer.code)
+export const aboutNode = (answer: NodeAnswer<unknown>) => !answer.ok && !answer.cutShort && ['switched_off', 'unreachable', 'wrong_pass', 'node_fault'].includes(answer.code)
 
 type Problem = [status: number, message: string, code?: Refused['code']]
 /** What the pages get for each: the status, the words, and the code if it isn't the same one. */
@@ -107,15 +116,21 @@ export function problem(problem: NodeProblem) {
 }
 
 interface Person { id: string; name: string }
-/** Reads from a node, or refuses with a clear code. */
-export async function read<S extends z.ZodType>(db: Db, ask: NodeClient, node: NodeRow, person: Person, path: string, schema: S): Promise<z.output<S>> {
+/** Reads from a node, or refuses with a clear code. `fits`: is this an answer to what was asked? */
+export async function read<S extends z.ZodType>(db: Db, ask: NodeClient, node: NodeRow, person: Person, path: string, schema: S, fits?: (value: z.output<S>) => boolean): Promise<z.output<S>> {
   let answer = await ask({ node, person, use: 'read', method: 'GET', path: `/control/v1${path}`, schema })
+  if (answer.ok && fits && !fits(answer.value)) answer = NOT_THIS
   if (aboutNode(answer)) answer = await keepAnswer(db, node.id, answer)
   if (!answer.ok) throw problem(answer.code)
   return answer.value
 }
+/** An answer about another thing than the one that was asked for is no answer. */
+const NOT_THIS = { ok: false, code: 'bad_answer', sure: false, since: null } as const
+export const readRun = (db: Db, ask: NodeClient, node: NodeRow, person: Person, id: string) => read(db, ask, node, person, `/runs/${id}`, Run, (run) => run.id === id)
 export async function readStatus(db: Db, ask: NodeClient, node: NodeRow, person: Person): Promise<NodeAnswer<Status>> {
-  const answer = await ask({ node, person, use: 'read', method: 'GET', path: '/control/v1/status', schema: Status })
+  let answer = await ask({ node, person, use: 'read', method: 'GET', path: '/control/v1/status', schema: Status })
+  if (answer.ok && answer.value.node !== node.id) answer = { ...NOT_THIS, other: true }
+  if (!answer.ok && answer.cutShort) return answer
   return keepAnswer(db, node.id, answer, answer.ok ? answer.value : undefined)
 }
 
@@ -148,7 +163,7 @@ export function nodeRoutes(ask: NodeClient) {
       return read(db, ask, await getNode(db, node), person, `/runs${query && `?${query}`}`, Runs)
     }),
     route('get', '/api/nodes/:node/runs/:run', viewer, z.strictObject({ node: id, run: runId }), async ({ db, person }, input) =>
-      read(db, ask, await getNode(db, input.node), person, `/runs/${input.run}`, Run)),
+      readRun(db, ask, await getNode(db, input.node), person, input.run)),
     route('get', '/api/nodes/:node/agents', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/agents', Agents)),
     route('get', '/api/nodes/:node/limits', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/limits', Limits)),
     route('get', '/api/nodes/:node/changes', viewer, z.strictObject({ node: id, cursor: z.string().min(1).max(300).optional() }), async ({ db, person }, { node, cursor }) =>
@@ -163,7 +178,7 @@ export function nodeRoutes(ask: NodeClient) {
       const [hours, bucket] = RANGES[input.range]
       const to = new Date()
       const query = new URLSearchParams({ from: new Date(to.getTime() - hours * 3600_000).toISOString(), to: to.toISOString(), bucket })
-      return read(db, ask, await getNode(db, input.node), person, `/metrics?${query}`, Metrics)
+      return read(db, ask, await getNode(db, input.node), person, `/metrics?${query}`, Metrics, (m) => m.bucket === bucket)
     }),
 
     // The text goes to the page and is gone. It's never kept or logged
@@ -172,7 +187,8 @@ export function nodeRoutes(ask: NodeClient) {
       if (!(await takePasskeyUse(db, session.hash, { text: { node_id: node.id, run_id: input.run } }))) throw new Refused(403, 'passkey_needed', 'Each look at text needs your passkey')
       const line = { person, kind: 'text.read', what: `Text of run ${input.run}`, node, reason: input.reason }
       await addLine(db, { ...line, outcome: 'started' })
-      const answer = await ask({ node, person, use: 'text', method: 'POST', path: `/control/v1/runs/${input.run}/text`, body: {}, reason: input.reason, schema: RunText })
+      let answer = await ask({ node, person, use: 'text', method: 'POST', path: `/control/v1/runs/${input.run}/text`, body: {}, reason: input.reason, schema: RunText })
+      if (answer.ok && answer.value.id !== input.run) answer = NOT_THIS
       if (aboutNode(answer)) await keepAnswer(db, node.id, answer)
       await addLine(db, { ...line, outcome: answer.ok ? 'ok' : !answer.sure ? 'unsure' : answer.code === 'unreachable' ? 'failed' : 'refused' })
       if (!answer.ok) throw problem(answer.code)

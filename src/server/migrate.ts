@@ -2,9 +2,10 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import pg from 'pg'
 import { sha256 } from '../shared/pass.ts'
+import { KEPT } from './caps.ts'
 import { ROOT } from './config.ts'
 
-/** Applies the numbered files that weren't applied yet. Run by the owner user. Returns the names it applied. */
+/** Applies the numbered files that weren't applied yet, and writes the limits of caps.ts into the database. Run by the owner user. Returns the names it applied. */
 export async function migrate(ownerUrl: string, folder = join(ROOT, 'migrations')): Promise<string[]> {
   const client = new pg.Client({ connectionString: ownerUrl })
   await client.connect()
@@ -31,6 +32,9 @@ export async function migrate(ownerUrl: string, folder = join(ROOT, 'migrations'
         throw error
       }
       done.push(name)
+    }
+    if ((await client.query(`SELECT to_regclass('public.caps') IS NOT NULL AS there`)).rows[0].there) {
+      await client.query('INSERT INTO caps (name, value) SELECT * FROM unnest($1::text[], $2::int[]) ON CONFLICT (name) DO UPDATE SET value = excluded.value', [Object.keys(KEPT), Object.values(KEPT)])
     }
     return done
   } finally {

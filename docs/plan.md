@@ -91,10 +91,16 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their t
 | A stranger tries to block sign-in | Tries are counted for each address, and for each IPv6 /64 |
 | A web page makes the browser act | Strict cookies, an origin check, a required header, a strict content policy |
 | An action by mistake | Two steps: the server says what will happen, then the same person confirms within 5 minutes. If the node changed in between, it asks again |
-| Someone hides what they did | The app's database user can only add to the record. Each line holds a hash of the one before. The node keeps its own record too. Refusals of signed-in people are written down, a few a minute for each |
+| Someone hides what they did | The app's database user can only add to the record, and no other user can hold it up. Each line holds a hash of the one before. The node keeps its own record too. Refusals of signed-in people are written down, a few a minute for each |
 | The database leaks | Node keys are encrypted with a key that isn't in the database |
 | The app is taken over | It holds no cloud keys, and doesn't start with the database owner's address. Its database user can't make a person or a passkey: that takes a link from the command line. Whoever holds this user can still make a session for a person who is there. Hosting changes go through GitHub workflows. Clients can switch the connection off. The node never lets Control loosen a tool |
-| Something from a node or the site attacks the app | Checked against a schema, size limits, no control characters, shown as text only. What can't be kept counts as a bad answer, so a node can't freeze how it looks |
+| Something from a node or the site attacks the app | Checked against a schema: sizes, how deep lists lie in each other, known values, dates between 2000 and 2100. What can't be kept counts as a bad answer, so a node can't freeze how it looks. A key that comes from outside is only looked up among our own ones. If a row or a part of a page still can't be shown, only that is missing, and the page says so |
+| Words from a node or a customer pass as Control's | Control characters and ones that can't be seen (Unicode `Cf`, such as those that turn the direction of a text) are refused. What a node or a customer wrote is a quotation, with whose it is, and can't end that quotation by itself |
+| A node answers for another run or another node | An answer has to name what was asked for. Otherwise it's a bad answer |
+| A node is slow or partly broken | One limit of 25 seconds for a whole preview, overview or "Find the fault". What wasn't reached is named as not checked, never as "nothing found". Lowering a limit and pausing need only the node's state and what is changed |
+| Strangers send much, slowly, or many at once | The pass is checked before the body is read. Short limits for headers and body, and so many open requests and requests a minute for each address |
+| A stolen key of the site or of a node fills the disk | So many requests, payments, deletions and events a day for each key, so many payments and requests for each customer, and events are kept 90 days and up to a number for each node. All numbers are in [`caps.ts`](../src/server/caps.ts), and the database counts them itself. Lists come in pages, and say when there is more |
+| The part that is open to the internet is taken over | It runs apart, with no session, no key that opens a node, and a database user that has no table: only eight functions. It can't list customers. It could still make up events for a node, and requests or deletions for a customer whose id it saw, within the daily numbers, until its database password is changed |
 | Someone stands between the app and its database | Outside development the database must prove who it is (TLS with `verify-full`). The local one trusts every program, and is for made-up data only |
 | A node address points inside our network | HTTPS only, no private addresses, no redirects. Local addresses only in development |
 
@@ -110,7 +116,15 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their t
 
 **Writes:** everything that reaches a node, a key, a person's rights or hosting takes the two steps. Notes, contacts and calls are saved at once, and are in the record too.
 
-**Online later:** the addresses that nodes and the site send to are open to the internet, and the rest needn't be. So the app can start in two parts from one codebase: `intake` (only takes in signed messages, with a database user that can do nothing else) and `app` (for people, behind another gate).
+**Online later:** the addresses that nodes and the site send to are open to the internet, and the rest needn't be. So the app starts in two parts from one codebase. `CONTROL_PART` says which:
+
+| Part | Answers | Its settings | Doesn't start with |
+|---|---|---|---|
+| `app` | Pages and `/api/`, for people, behind another gate. No `/intake/` | `CONTROL_ORIGIN`, `CONTROL_DATABASE_URL`, `CONTROL_KEY_ENCRYPTION_KEY`, `CONTROL_TRUSTED_PROXIES` | `CONTROL_INTAKE_DATABASE_URL`, the owner's address |
+| `intake` | `/intake/v1/` and `/api/health` | `CONTROL_INTAKE_DATABASE_URL`, `CONTROL_TRUSTED_PROXIES` | `CONTROL_DATABASE_URL`, `CONTROL_KEY_ENCRYPTION_KEY`, the owner's address |
+| `both` | All of it. For development, where it's the default | All of them | The owner's address, outside development |
+
+`migrate` has to run before either starts: it also writes the numbers of `caps.ts` into the database.
 
 ## Where it runs
 

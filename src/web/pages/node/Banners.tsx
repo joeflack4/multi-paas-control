@@ -1,6 +1,8 @@
 import type { NodeLine } from '../../../shared/api.ts'
+import { named, quote } from '../../../shared/quote.ts'
 import { can } from '../../data/nodes.ts'
 import { Notice } from '../../ui/basics.tsx'
+import { Says } from '../../ui/Says.tsx'
 import { Time } from '../../ui/Time.tsx'
 
 const PARTS: [string, string][] = [
@@ -34,8 +36,8 @@ export function NodeBanners({ node }: { node: NodeLine }) {
       ) : null}
       {status?.pauses.map((pause) => (
         <Notice key={pause.agent ?? 'all'} tone="warn">
-          <strong>{pause.agent ? `Agent “${pause.agent}” is paused` : 'All agents are paused'}</strong> by {pause.by}{pause.via === 'client' ? ' at the client' : ''}, <Time at={pause.since} />.
-          {pause.reason ? ` Reason: ${pause.reason}` : ''}
+          <strong>{pause.agent ? `Agent ${quote(pause.agent)} is paused` : 'All agents are paused'}</strong> by {named(pause.by)}{pause.via === 'client' ? ' at the client' : ''}, <Time at={pause.since} />.
+          {pause.reason ? <> <Says words="The node says why">{pause.reason}</Says></> : null}
         </Notice>
       ))}
       {missing.length ? <Notice>This node runs version {status?.version}, which doesn’t support: {missing.join(', ')}.</Notice> : null}

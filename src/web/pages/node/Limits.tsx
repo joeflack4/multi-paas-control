@@ -1,6 +1,7 @@
 /** Each limit: what holds, what the file says, the most it can be, and what is used. The owner changes it. */
 import { useState, type FormEvent } from 'react'
 import type { ActionRequest, Limits as Data, NodeLine } from '../../../shared/api.ts'
+import { own } from '../../../shared/checks.ts'
 import { useSession } from '../../data/auth.ts'
 import { LIMITS, useLimits } from '../../data/limits.ts'
 import { whole } from '../../data/format.ts'
@@ -15,7 +16,7 @@ type Limit = Data['limits'][number]
 const WHOLE = ['model_calls_per_run', 'runs_per_minute']
 
 function One({ limit, node, why, ask }: { limit: Limit; node: NodeLine; why: string | null; ask: (action: ActionRequest) => void }) {
-  const [label, format] = LIMITS[limit.name] ?? [limit.name, whole]
+  const [label, format] = own(LIMITS, limit.name) ?? [limit.name, whole]
   const [value, setValue] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const limitHidden = useLimitHidden(node)

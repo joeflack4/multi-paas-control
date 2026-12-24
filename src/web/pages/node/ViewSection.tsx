@@ -1,6 +1,8 @@
 /** "What the client sees": one switch for each part that the node sends, and one change for all that were switched. */
 import { useState } from 'react'
 import type { ActionRequest, NodeLine, View } from '../../../shared/api.ts'
+import { own } from '../../../shared/checks.ts'
+import { named } from '../../../shared/quote.ts'
 import { useSession } from '../../data/auth.ts'
 import { blocked } from '../../data/may.ts'
 import { can } from '../../data/nodes.ts'
@@ -17,15 +19,15 @@ function Parts({ node, view }: { node: NodeLine; view: View }) {
   const [picked, setPicked] = useState<Record<string, boolean>>({})
   const [action, setAction] = useState<ActionRequest | null>(null)
   const why = blocked(node, person, 'view', 'owner')
-  const changed = view.parts.filter((p) => picked[p.id] !== undefined && picked[p.id] !== p.shown)
+  const changed = view.parts.filter((p) => (own(picked, p.id) ?? p.shown) !== p.shown)
   // Switched back to what the file says is sent as that, so that the file decides again
-  const change = () => setAction({ type: 'view.set', node_id: node.id, parts: Object.fromEntries(changed.map((p) => [p.id, picked[p.id] === p.file_shown ? null : picked[p.id]!])) })
+  const change = () => setAction({ type: 'view.set', node_id: node.id, parts: Object.fromEntries(changed.map((p) => [p.id, own(picked, p.id) === p.file_shown ? null : own(picked, p.id)!])) })
 
   return (
     <>
       <ul className="parts">
         {view.parts.map((part) => {
-          const on = picked[part.id] ?? part.shown
+          const on = own(picked, part.id) ?? part.shown
           return (
             <li key={part.id}>
               <button type="button" role="switch" className="switch" aria-checked={on} aria-label={part.name} disabled={!!why}
@@ -33,14 +35,14 @@ function Parts({ node, view }: { node: NodeLine; view: View }) {
                 <span className="knob" aria-hidden="true" />{words(on)}
               </button>
               <div>
-                <p><strong>{part.name}</strong></p>
+                <p><strong>{named(part.name)}</strong></p>
                 <p className="quiet">The file says: {words(part.file_shown).toLowerCase()}{on !== part.shown ? ` · not changed yet, now ${words(part.shown).toLowerCase()}` : ''}</p>
               </div>
             </li>
           )
         })}
       </ul>
-      <p className="quiet">{view.changed_at ? <>Last changed by {view.by ?? 'somebody'}{view.via ? `, ${WHERE[view.via]}` : ''}, <Time at={view.changed_at} />.</> : 'Nobody has changed it: it is as the file says.'}</p>
+      <p className="quiet">{view.changed_at ? <>Last changed by {view.by ? named(view.by) : 'somebody'}{view.via ? `, ${WHERE[view.via]}` : ''}, <Time at={view.changed_at} />.</> : 'Nobody has changed it: it is as the file says.'}</p>
       <div className="actions">
         <button type="button" disabled={!!why || !changed.length} onClick={change}>Change</button>
         {changed.length ? <button type="button" onClick={() => setPicked({})}>Undo</button> : null}

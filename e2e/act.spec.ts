@@ -124,7 +124,7 @@ test('approvals off: what to ask the client, and Check again notices the change'
 test('a run that isn’t safe to retry says why, and offers nothing', async ({ page }) => {
   const mock = await start(page, {}, (m) => { runOf(m, 'failed').retry = { ok: false, why: 'A change may have been made' } })
   await page.goto(runPath('failed')(mock))
-  await expect(page.locator('main')).toContainText('Can’t be tried again. A change may have been made')
+  await expect(page.locator('main')).toContainText('Can’t be tried again. The node says: “A change may have been made”')
   await expect(page.getByRole('button', { name: 'Try this run again' })).toHaveCount(0)
 })
 
@@ -132,8 +132,8 @@ test('a client’s pause can only be resumed by the client', async ({ page }) =>
   await start(page, {}, (m) => { nodeOf(m).status!.pauses = [{ agent: 'support', since: new Date().toISOString(), by: 'Jo Park', via: 'client', reason: 'Stocktaking' }] })
   await page.goto(`/nodes/${NODE}/agents`)
   const support = agentCard(page, 'support')
-  await expect(support).toContainText('Paused by Jo Park, at the client')
-  await expect(support).toContainText('Reason: Stocktaking')
+  await expect(support).toContainText('Paused by “Jo Park”, at the client')
+  await expect(support).toContainText('The node says why: “Stocktaking')
   await expect(support).toContainText('Only the client can resume what the client paused.')
   await expect(page.getByRole('button', { name: /^Resume/ })).toHaveCount(0)
   await page.goto(`/nodes/${NODE}`)
@@ -307,7 +307,7 @@ test('what the client sees: switches, what the file says, and marks on what they
   await confirm(page, 'Change what the client sees')
   await dialog(page).getByRole('button', { name: 'Close' }).click()
   await expect(cost).toHaveAttribute('aria-checked', 'true')
-  await expect(section).toContainText('Last changed by Sam Rivers, from Control')
+  await expect(section).toContainText('Last changed by “Sam Rivers”, from Control')
   // Back to what the file says is sent as that
   await cost.click()
   await section.getByRole('button', { name: 'Change', exact: true }).click()

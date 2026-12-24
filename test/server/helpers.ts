@@ -14,7 +14,9 @@ import { passkeyAbout } from '../../src/server/sessions.ts'
 
 export const ORIGIN = 'http://localhost:4300'
 const cleanUp: (() => Promise<unknown>)[] = []
-afterAll(async () => { for (const work of cleanUp.reverse()) await work() })
+/** Closes what was opened. By itself at the end of a file; a file that opens much calls it after each test, or Postgres runs out of connections. */
+export const closeAll = async () => { for (const work of cleanUp.splice(0).reverse()) await work() }
+afterAll(closeAll)
 
 /** A database of its own for a test file, with both users. */
 export async function database() {
@@ -147,7 +149,7 @@ export async function fakeNode(owner: Db, encryptionKey: Buffer, id = 'shop-main
   await owner.query(`INSERT INTO nodes (id, client_id, label, environment, base_url, database) VALUES ($1, 'shop', 'main', 'test', $2, 'Test')`, [id, url])
   const { kid, public_key } = await makeNodeKey(owner, encryptionKey, id)
   keys[kid] = public_key
-  Object.assign(answers, { 'GET /status': status(), [`GET /runs/${RUN}`]: run(), 'GET /agents': agents(), 'GET /limits': limits() })
+  Object.assign(answers, { 'GET /status': status({ node: id }), [`GET /runs/${RUN}`]: run(), 'GET /agents': agents(), 'GET /limits': limits() })
   return { id, url, seen, answers, changes: () => seen.filter((s) => s.claims.use === 'change') }
 }
 export const refuse = (code: number, name: string) => (_req: Request, res: Response) => { res.status(code).json({ error: 'words of the node', code: name }) }

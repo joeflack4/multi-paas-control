@@ -1,13 +1,19 @@
-import { useMutation, useQuery } from '@tanstack/react-query'
-import type { PublicKeyLine, SitePaymentLine, SiteRequestFull, SiteRequestGone, SiteRequestLine } from '../../shared/api.ts'
-import { api } from './api.ts'
+import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import type { PublicKeyLine, SitePayments, SiteRequestFull, SiteRequestGone, SiteRequestLine, SiteRequests } from '../../shared/api.ts'
+import { api, query } from './api.ts'
 import { queryClient } from './client.ts'
 
-export const useRequests = () =>
-  useQuery({ queryKey: ['requests'], queryFn: async () => (await api<{ requests: SiteRequestLine[] }>('/requests')).requests, refetchInterval: 60_000 })
+export const useRequests = (state: string) =>
+  useInfiniteQuery({
+    queryKey: ['requests', state],
+    queryFn: ({ pageParam }) => api<SiteRequests>(`/requests${query({ state, before: pageParam })}`),
+    initialPageParam: '',
+    getNextPageParam: (page) => page.next ?? undefined,
+    refetchInterval: 60_000,
+  })
 export const useRequest = (id: string) => useQuery({ queryKey: ['request', id], queryFn: () => api<SiteRequestFull | SiteRequestGone>(`/requests/${encodeURIComponent(id)}`) })
 export const useClientPayments = (client: string) =>
-  useQuery({ queryKey: ['client', client, 'payments'], queryFn: async () => (await api<{ payments: SitePaymentLine[] }>(`/clients/${encodeURIComponent(client)}/payments`)).payments })
+  useQuery({ queryKey: ['client', client, 'payments'], queryFn: () => api<SitePayments>(`/clients/${encodeURIComponent(client)}/payments`) })
 export const useSiteKeys = () => useQuery({ queryKey: ['site-keys'], queryFn: async () => (await api<{ keys: PublicKeyLine[] }>('/site-keys')).keys })
 
 export const useSeen = () =>

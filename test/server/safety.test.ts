@@ -178,6 +178,8 @@ describe('the app\'s database user', () => {
     expect((await use(token_hash)).rows).toEqual([]) // It can read this, and it's no use
     expect((await use('nothing')).rows).toEqual([])
     // A table of the same name that the caller made doesn't get in between
+    await expect(s.db.query('CREATE TEMP TABLE x ()')).rejects.toThrow('permission denied')
+    await s.owner.query(`GRANT TEMPORARY ON DATABASE ${new URL(s.ownerUrl).pathname.slice(1)} TO control_app`) // Even then
     const client = await s.db.connect()
     await client.query(`CREATE TEMP TABLE links AS SELECT encode(sha256('mine'), 'hex') AS token_hash, '${id}' AS person_id, now() + interval '1 day' AS expires_at, NULL::timestamptz AS used_at`)
     await client.query('GRANT ALL ON pg_temp.links TO PUBLIC')

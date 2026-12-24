@@ -4,6 +4,7 @@ import type { ActionRequest, NodeLine, Run } from '../../shared/api.ts'
 import { useSession } from '../data/auth.ts'
 import { blocked } from '../data/may.ts'
 import { can } from '../data/nodes.ts'
+import { Says } from '../ui/Says.tsx'
 import { ActionDialog } from '../ui/ActionDialog.tsx'
 import { AskClient, switchedOn } from './node/AskClient.tsx'
 
@@ -51,7 +52,7 @@ export function RunActions({ node, run }: { node: NodeLine; run: Run }) {
       {ended ? (
         <div className="actions">
           {!can(node, 'retry') ? <span className="quiet">This node’s version can’t try runs again.</span>
-            : !run.retry.ok ? <span className="quiet">Can’t be tried again. {run.retry.why ?? 'The node doesn’t say why.'}</span>
+            : !run.retry.ok ? <span className="quiet">Can’t be tried again. {run.retry.why ? <Says>{run.retry.why}</Says> : 'The node doesn’t say why.'}</span>
             : (
               <>
                 <button type="button" disabled={!!whyRetry} aria-describedby={whyRetry ? 'why-retry' : undefined} onClick={() => setAction({ type: 'run.retry', ...of })}>Try this run again</button>

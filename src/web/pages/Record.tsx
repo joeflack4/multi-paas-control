@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router'
+import { own } from '../../shared/checks.ts'
 import { sentence } from '../data/format.ts'
 import { useNodes } from '../data/nodes.ts'
 import { useRecord, useRecordCheck, type RecordFilters } from '../data/record.ts'
 import { ErrorBox, More, Notice, Skeleton } from '../ui/basics.tsx'
 import { OutcomeBadge } from '../ui/Badge.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { Time } from '../ui/Time.tsx'
 import { useNodeContext } from './node/Node.tsx'
 
@@ -76,16 +78,16 @@ function Lines({ filters, showNode }: { filters: RecordFilters; showNode: boolea
           <thead><tr><th>What</th><th>Who</th>{showNode ? <th>Node</th> : null}<th>Outcome</th><th>When</th></tr></thead>
           <tbody>
             {lines.map((line) => (
-              <tr key={line.n}>
+              <Boundary key={line.n} row={5} what={`Line ${line.n}`}><tr>
                 <td className="title what">
                   {line.what}
-                  <span className="sub">{line.reason ? `Reason: ${line.reason} · ` : ''}{KINDS[line.kind] ?? sentence(line.kind)} · line {line.n}</span>
+                  <span className="sub">{line.reason ? `Reason: ${line.reason} · ` : ''}{own(KINDS, line.kind) ?? sentence(line.kind)} · line {line.n}</span>
                 </td>
                 <td data-label="Who">{line.person}</td>
                 {showNode ? <td data-label="Node">{line.node_id ? <Link to={`/nodes/${line.node_id}`}>{line.node_label ?? line.node_id}</Link> : '—'}</td> : null}
                 <td data-label="Outcome"><OutcomeBadge outcome={line.outcome} /></td>
                 <td data-label="When"><Time at={line.at} /></td>
-              </tr>
+              </tr></Boundary>
             ))}
           </tbody>
         </table>

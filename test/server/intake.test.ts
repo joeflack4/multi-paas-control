@@ -238,32 +238,13 @@ describe('events', () => {
   })
 })
 
-test('control_intake can add to its tables and look up keys, and nothing else', async () => {
+test('control_intake can use its few functions, and nothing else', async () => {
   const s = await server()
   await withNode(s)
   const may = async (sql: string) => s.intakeDb.query(sql).then(() => true, (e: { code: string }) => { if (e.code === '42501') return false; throw e })
-  for (const table of ['people', 'sessions', 'passkeys', 'links', 'challenges', 'record', 'actions', 'clients', 'nodes', 'node_snapshots', 'setups', 'setup_steps', 'site_customers', 'migrations']) {
-    expect(await may(`SELECT 1 FROM ${table}`), table).toBe(false)
-  }
-  expect(await may('SELECT secret FROM node_keys')).toBe(false)
-  expect(await may('SELECT contents FROM site_requests')).toBe(false)
-  expect(await may('SELECT contents FROM site_payments')).toBe(false)
-  expect(await may('SELECT data FROM node_events')).toBe(false)
-  expect(await may('SELECT jti FROM intake_passes')).toBe(false)
-  expect(await may('SELECT customer_id FROM site_deletes')).toBe(false)
-  for (const work of ['SELECT site_forget_old()', `SELECT site_forget('x', NULL)`, 'DELETE FROM site_requests', `UPDATE site_requests SET message = 'x'`]) expect(await may(work), work).toBe(false)
-  for (const table of ['site_requests', 'site_payments', 'site_deletes']) await expect(s.db.query(`DELETE FROM ${table}`), table).rejects.toThrow('permission denied')
-  expect(await may(`INSERT INTO site_keys (kid, public_key) VALUES ('x', 'x')`)).toBe(false)
-  expect(await may(`INSERT INTO record (person, kind, what, outcome) VALUES ('x', 'x', 'x', 'ok')`)).toBe(false)
-  expect(await may(`INSERT INTO site_requests (request_id, customer_id, kind, contents, contents_sha256, state) VALUES ('${hex()}', 'x', 'x', '{}', 'x', 'ready')`)).toBe(false)
-  // Everything it was given, so that a later migration can't add to it by accident
-  const { rows } = await s.owner.query(`SELECT c.relname || ' ' || p.right AS what FROM pg_class c, unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) p("right")
-    WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND has_any_column_privilege('control_intake', c.oid, p.right)
-    UNION SELECT c.relname || ' ' || p.right FROM pg_class c, unnest(ARRAY['DELETE', 'TRUNCATE']) p("right") WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND has_table_privilege('control_intake', c.oid, p.right) ORDER BY 1`)
-  expect(rows.map((r) => r.what)).toEqual([
-    'intake_nodes SELECT', 'intake_passes INSERT', 'node_event_keys SELECT', 'node_events INSERT', 'site_deletes INSERT', 'site_deletes SELECT', 'site_keys SELECT',
-    'site_payments INSERT', 'site_payments SELECT', 'site_requests INSERT', 'site_requests SELECT',
-  ])
+  for (const work of ['SELECT site_forget_old()', `SELECT site_forget('x', NULL)`, `SELECT intake_count('x', 'events_a_day', 1)`, 'SELECT intake_clean()', `SELECT person_turn('x')`, `SELECT node_events_trim('x')`,
+    'CREATE TEMP TABLE x (a int)', 'CREATE TABLE x (a int)', 'SELECT kid FROM site_keys', 'SELECT customer_id FROM site_requests', `INSERT INTO record (person, kind, what, outcome) VALUES ('x', 'x', 'x', 'ok')`,
+  ]) expect(await may(work), work).toBe(false)
   await (await openIntake(s.intakeUrl)).end()
   await expect(openIntake(s.appUrl)).rejects.toThrow('may do too much')
 })

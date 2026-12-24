@@ -35,6 +35,13 @@ function json(text: string): unknown {
   try { return JSON.parse(part(text)?.toString('utf8') ?? '') } catch { return null }
 }
 
+/** What a token says about itself. Only good for finding the key: the signature decides. */
+export function claimed(token: string): { kid: string; iss: string } | null {
+  const [head, payload] = token.length <= 8192 ? token.split('.', 2) : []
+  const said = { ...(json(head ?? '') as object | null), iss: (json(payload ?? '') as { iss?: unknown } | null)?.iss } as { kid?: unknown; iss?: unknown }
+  return typeof said.kid === 'string' && /^[\w.-]{1,64}$/.test(said.kid) && typeof said.iss === 'string' && /^[\w.-]{1,120}$/.test(said.iss) ? { kid: said.kid, iss: said.iss } : null
+}
+
 export interface PassCheck {
   token: string
   /** Public keys by kid: base64url of the raw 32 bytes. */
@@ -51,6 +58,13 @@ export interface PassCheck {
  * The caller still has to refuse a `jti` that was used before (for everything except `read` and `state`).
  */
 export function verifyPass(check: PassCheck): PassClaims | null {
+  const claims = verifyBeforeBody(check)
+  return claims && isBodyOf(claims, check.body) ? claims : null
+}
+export const isBodyOf = (claims: PassClaims, body: string | Uint8Array) => claims.body_sha256 === sha256(body)
+
+/** Everything but the body, so that a stranger's can be refused without waiting for it. The body still has to be checked with `isBodyOf`. */
+export function verifyBeforeBody(check: Omit<PassCheck, 'body'>): PassClaims | null {
   const now = check.now ?? Date.now() / 1000
   const parts = check.token.length <= 8192 ? check.token.split('.') : []
   if (parts.length !== 3) return null
@@ -69,7 +83,7 @@ export function verifyPass(check: PassCheck): PassClaims | null {
   if (claims.iss !== check.iss || claims.aud !== check.aud) return null
   if (claims.exp <= now || claims.iat > now + AHEAD_SECONDS) return null
   if (claims.exp <= claims.iat || claims.exp - claims.iat > PASS_SECONDS) return null
-  if (claims.method !== check.method || claims.path !== check.path || claims.body_sha256 !== sha256(check.body)) return null
+  if (claims.method !== check.method || claims.path !== check.path) return null
   if (claims.use !== check.use) return null
   // Only Control speaks for a person
   if (claims.iss === CONTROL && (!claims.sub || !claims.name)) return null

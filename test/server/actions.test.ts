@@ -165,7 +165,7 @@ test('approving says what, and how many facts support it', async () => {
   node.answers[`GET /runs/${RUN}`] = run({ status: 'waiting_for_approval', approval: { id: 'ap1', tool: 'refund', title: 'Refund an order', arguments_chars: 9, evidence: [{ ok: true }, { ok: false }, { ok: true }] } })
   const { body } = await preview(owner, decide(true))
   expect(body.effects).toContain('Facts that support it: 2. Facts that don\'t: 1')
-  expect(body.effects[0]).toBe('Refund an order (refund): support does it now, and then goes on')
+  expect(body.effects.slice(0, 2)).toEqual(['support does this step now, and then goes on', 'The node says about this step: “Refund an order”. Its tool: refund'])
   expect(body.warnings).toContain('1 of 3 facts don\'t support this step')
 })
 

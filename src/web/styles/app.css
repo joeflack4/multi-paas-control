@@ -333,3 +333,6 @@ blockquote { margin: 6px 0; padding: 6px 12px; border-left: 3px solid var(--cont
 .parts li > div { min-width: 0; overflow-wrap: anywhere; }
 .parts p { margin: 0; }
 .parts .switch { flex: none; min-width: 104px; }
+
+/* What a node or a customer wrote */
+.said { unicode-bidi: isolate; overflow-wrap: anywhere; }

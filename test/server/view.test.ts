@@ -31,12 +31,12 @@ test('read, preview, the passkey, only what changes is sent, and it is in the re
   expect((await helper.get('/api/nodes/shop-main/view')).body.parts).toHaveLength(3)
   const { body } = await preview(owner, { cost_total: true, models: true, tokens: null })
   expect(body).toMatchObject({ title: 'Change what the client sees', passkey: true })
-  expect(body.effects).toEqual(['Cost in total and by day: hidden → shown to the client', 'Tokens: shown → hidden to the client, as the file says'])
+  expect(body.effects).toEqual(['“Cost in total and by day”: hidden → shown to the client', 'Tokens: shown → hidden to the client, as the file says'])
   expect(await confirm(body.id, false)).toMatchObject({ status: 403, body: { code: 'passkey_needed' } })
   expect(node.changes()).toHaveLength(0)
   expect((await confirm(body.id)).body.state).toBe('done')
   expect(node.changes()).toMatchObject([{ method: 'PUT', path: '/control/v1/view', body: { action_id: body.id, parts: { cost_total: true, tokens: null }, expected: { cost_total: false, tokens: true } } }])
-  expect((await record(s.owner)).at(-1)).toMatchObject({ kind: 'action.finished', outcome: 'ok', what: 'Change what the client sees. Shown: Cost in total and by day. Hidden: Tokens', reason: 'Asked for on a call' })
+  expect((await record(s.owner)).at(-1)).toMatchObject({ kind: 'action.finished', outcome: 'ok', what: 'Change what the client sees. Shown: “Cost in total and by day”. Hidden: Tokens', reason: 'Asked for on a call' })
 })
 
 test('the view moved in between: look again', async () => {

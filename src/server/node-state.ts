@@ -1,5 +1,6 @@
 import type { NodeState } from '../shared/api.ts'
 import type { Status } from '../shared/node-protocol.ts'
+import { named } from '../shared/quote.ts'
 import type { NodeProblem } from './node-client.ts'
 import { ago, dollars, plural } from './words.ts'
 
@@ -24,7 +25,7 @@ export function nodeState({ status, seen_at, tried_at, problem }: Known, now = n
   const attention = (why: string) => ({ state: 'attention' as const, why })
 
   const down = services.filter((s) => s.health === 'unhealthy')
-  if (down.length) return unhealthy(`${down.map((s) => s.name).join(', ').slice(0, 80)} ${down.length === 1 ? 'is' : 'are'} not healthy`)
+  if (down.length) return unhealthy(`${down.slice(0, 3).map((s) => named(s.name.slice(0, 60))).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''} ${down.length === 1 ? 'is' : 'are'} not healthy`)
   // A limit of 0 is reached by definition: nothing may be spent
   if (today.usd >= today.usd_limit) return unhealthy(`Today's cost limit of ${dollars(today.usd_limit)} is reached`)
   const { failed_24h: failed, runs_24h: runs } = counts
@@ -32,7 +33,7 @@ export function nodeState({ status, seen_at, tried_at, problem }: Known, now = n
   if (failed >= 3 && failed / runs >= 0.5) return unhealthy(failures)
 
   if (pauses.some((p) => p.agent === null)) return attention('All agents are paused')
-  if (pauses.length) return attention(pauses.length === 1 ? `${pauses[0]!.agent} is paused` : `${pauses.length} agents are paused`)
+  if (pauses.length) return attention(pauses.length === 1 ? `${named(pauses[0]!.agent!)} is paused` : `${pauses.length} agents are paused`)
   if (failed > 0 && failed / runs >= 0.1) return attention(failures)
   const waited = counts.oldest_waiting_at ? now.getTime() - Date.parse(counts.oldest_waiting_at) : 0
   if (counts.waiting > 0 && waited >= OLD_APPROVAL_MS) return attention(`${plural(counts.waiting, 'run')} waiting for approval, the oldest for ${ago(waited)}`)

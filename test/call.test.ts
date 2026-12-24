@@ -136,9 +136,9 @@ describe('what is unusual', () => {
 
 describe('the summary', () => {
   const facts = {
-    status: status({ pauses: [{ agent: 'support', since: ago(5), by: 'Jo Secret', via: 'client' as const, reason: 'Secret reason' }] }),
+    problem: null, status: status({ pauses: [{ agent: 'support', since: ago(5), by: 'Jo Secret', via: 'client' as const, reason: 'Secret reason' }] }),
     failures: { groups: [group(9, 2)], total: 9 }, unusual: [{ metric: 'refusals' as const, before: 0.02, after: 0.31, since: null }],
-    changes: [change('version', 2)], done: [{ type: 'run.stop' as const, at: ago(1) }],
+    changes: { day: [change('version', 2)], more: false }, done: [{ type: 'run.stop', at: ago(1), sure: true }],
   }
   test('counts and codes, and no names or reasons', () => {
     const text = summaryText(facts, null)
@@ -149,13 +149,13 @@ describe('the summary', () => {
     expect(text).not.toMatch(/Secret|user_9|support|aaaa/)
   })
   test('no cost or tokens, which the client may not see, and a change of what they see is said', () => {
-    const text = summaryText({ ...facts, unusual: [{ metric: 'cost', before: 0.01, after: 0.09, since: null }], done: [{ type: 'view.set', at: ago(1) }] }, null)
+    const text = summaryText({ ...facts, unusual: [{ metric: 'cost', before: 0.01, after: 0.09, since: null }], done: [{ type: 'view.set', at: ago(1), sure: true }] }, null)
     expect(text).toContain('We changed what you see in your dashboard.')
     expect(text).not.toMatch(/\$|token|0\.09/i)
   })
   test('in the client’s time zone, when there is one', () => expect(summaryText(facts, 'America/New_York')).toContain('23 Dec, 05:00'))
   test('a node that doesn’t answer, and a quiet one', () => {
-    const none = { status: null, failures: null, unusual: [], changes: [], done: [] }
+    const none = { status: null, problem: 'unreachable' as const, failures: null, unusual: [], changes: { day: [], more: false }, done: [] }
     expect(summaryText(none, null)).toContain('can’t reach')
     expect(summaryText({ ...none, status: status() }, null)).toContain('no failures in the last 24 hours and nothing unusual')
   })

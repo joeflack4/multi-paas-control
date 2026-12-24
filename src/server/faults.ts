@@ -1,6 +1,8 @@
 /** "Find the fault": what the answers of a node add up to. No asking here, so that it can be tested on its own. */
 import type { FailureGroup, Finding, Unusual, WaitingRun } from '../shared/api.ts'
 import type { Agents, Change, Check, Limits, ReasonCode, Status } from '../shared/node-protocol.ts'
+import { own } from '../shared/checks.ts'
+import { named, quote } from '../shared/quote.ts'
 import { unusualChange } from '../shared/unusual.ts'
 import type { NodeProblem } from './node-client.ts'
 import { OLD_APPROVAL_MS } from './node-state.ts'
@@ -43,7 +45,7 @@ export const REASON_WORDS: Record<ReasonCode, [what: string, next: string]> = {
   refused: ['being refused', 'Open one run and see which rule said no'],
   other: ['something else', 'Open one run and read its steps'],
 }
-export const reasonWords = (code: string) => REASON_WORDS[code as ReasonCode] ?? REASON_WORDS.other
+export const reasonWords = (code: string) => own<[what: string, next: string]>(REASON_WORDS, code) ?? REASON_WORDS.other
 
 const CHECKS: Record<string, [string, string]> = {
   database: ['The node can’t use its database', 'Look at the database in the node’s cloud project'],
@@ -106,13 +108,13 @@ export function findFaults(g: Gathered, now: number): Finding[] {
   const failedChecks = (g.check?.checks ?? []).filter((c) => c.ok === false)
 
   for (const c of failedChecks) {
-    const [title, next] = CHECKS[c.name] ?? [`The node’s check “${c.name}” failed`, 'Look at the node’s log']
-    add(`check.${c.name}`, 'critical', title, `The node tested itself: ${c.detail}.`, next)
+    const [title, next] = own(CHECKS, c.name) ?? [`The node’s check ${quote(c.name)} failed`, 'Look at the node’s log']
+    add(`check.${c.name}`, 'critical', title, `The node tested itself, and says: ${quote(c.detail)}.`, next)
   }
   // Its own check says it better, if it found something
   if (!failedChecks.length) {
     for (const service of s.services.filter((x) => x.health === 'unhealthy')) {
-      add(`service.${service.name}`, 'critical', `${service.name} is not healthy`, service.detail ?? 'The node gives no detail.', 'Look at the node’s log')
+      add(`service.${service.name}`, 'critical', `${named(service.name)} is not healthy`, service.detail ? `The node says: ${quote(service.detail)}.` : 'The node gives no detail.', 'Look at the node’s log')
     }
   }
 
@@ -120,15 +122,15 @@ export function findFaults(g: Gathered, now: number): Finding[] {
 
   for (const pause of s.pauses) {
     const client = pause.via === 'client'
-    add(`pause.${pause.agent ?? 'all'}`, pause.agent ? 'warning' : 'critical', pause.agent ? `Agent “${pause.agent}” is paused` : 'All agents are paused',
-      `Paused by ${pause.by}${client ? ' at the client' : ''}.${pause.reason ? ` Reason: ${pause.reason}.` : ''} Its new runs end at once.`,
+    add(`pause.${pause.agent ?? 'all'}`, pause.agent ? 'warning' : 'critical', pause.agent ? `Agent ${quote(pause.agent)} is paused` : 'All agents are paused',
+      `Paused by ${named(pause.by)}${client ? ' at the client' : ''}.${pause.reason ? ` The node says why: ${quote(pause.reason)}.` : ''} Its new runs end at once.`,
       client ? 'Ask the client. Only they can resume it' : 'Resume it when the reason is gone', { at: pause.since })
   }
 
   const stricter = (g.agents?.agents ?? []).flatMap((a) => a.tools.filter((t) => t.mode !== t.file_mode || t.mode === 'off').map((t) => ({ a: a.name, t })))
   if (stricter.length) {
     add('tools', stricter.some(({ t }) => t.mode === 'off') ? 'warning' : 'info', `${plural(stricter.length, 'tool is', 'tools are')} off or stricter than the file says`,
-      `${stricter.slice(0, 6).map(({ a, t }) => `${a}: ${t.name} ${t.mode === 'off' ? 'is off' : 'asks a person first'}`).join('. ')}. The assistant may say no, or wait, where it used to act.`,
+      `${stricter.slice(0, 6).map(({ a, t }) => `${named(a)}: ${named(t.name)} ${t.mode === 'off' ? 'is off' : 'asks a person first'}`).join('. ')}. The assistant may say no, or wait, where it used to act.`,
       'Ask whether that is meant. Only the owner can make a tool looser again')
   }
 
@@ -136,11 +138,11 @@ export function findFaults(g: Gathered, now: number): Finding[] {
     if (group.count < MANY) continue
     const [what, next] = reasonWords(group.reason_code)
     const began = Date.parse(group.began_at)
-    const change = (g.changes ?? []).find((c) => c.kind in CHANGE_WORDS && began >= Date.parse(c.at) && began - Date.parse(c.at) <= RIGHT_AFTER_MS)
+    const change = (g.changes ?? []).find((c) => Object.hasOwn(CHANGE_WORDS, c.kind) && began >= Date.parse(c.at) && began - Date.parse(c.at) <= RIGHT_AFTER_MS)
     const to = `runs?status=failed&reason_code=${encodeURIComponent(group.reason_code)}&time=24h`
     const failed = `${plural(group.count, 'run')} failed in 24 hours because of ${what}.`
     if (change) {
-      add(`after.${group.reason_code}`, 'critical', `Failures began right after ${CHANGE_WORDS[change.kind]}`, `${failed} The first one came ${ago(began - Date.parse(change.at))} after it.`,
+      add(`after.${group.reason_code}`, 'critical', `Failures began right after ${own(CHANGE_WORDS, change.kind)}`, `${failed} The first one came ${ago(began - Date.parse(change.at))} after it.`,
         `Ask what the change was for, and whether to go back. ${next}`, { at: change.at, to })
     } else {
       add(`failures.${group.reason_code}`, group.count >= 0.5 * s.counts.runs_24h ? 'critical' : 'warning', 'Many runs fail for one reason', failed, next, { at: group.began_at, to })
@@ -156,7 +158,7 @@ export function findFaults(g: Gathered, now: number): Finding[] {
   if (s.connection.mode === 'read') add('read_only', 'info', 'The connection is read only', 'The client turned changes off. Control can look, but not stop or pause anything.', 'If something has to be changed, ask the client', { at: s.connection.since })
 
   const lacks = ([['check', 'test itself'], ['metrics', 'give numbers over time'], ['limits', 'list its limits'], ['retry', 'retry a run'], ['text', 'show text']] as const).filter(([key]) => !s.can.includes(key))
-  if (lacks.length) add('old', 'info', `Version ${s.version} lacks some things`, `It can’t ${lacks.map(([, words]) => words).join(', ')}.`, 'Agree an update with the client')
+  if (lacks.length) add('old', 'info', `Version ${named(s.version)} lacks some things`, `It can’t ${lacks.map(([, words]) => words).join(', ')}.`, 'Agree an update with the client')
 
   const lastRun = s.counts.last_run_at
   if (lastRun && !s.pauses.length) {
