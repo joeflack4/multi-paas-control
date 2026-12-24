@@ -41,7 +41,7 @@ export function FormDialog({ title, submit, fields, initial = {}, children, onSa
 
   return (
     <Dialog title={title} onClose={close}>
-      <form onSubmit={(event) => void send(event)} noValidate>
+      <form autoComplete="off" onSubmit={(event) => void send(event)} noValidate>
         {children}
         {fields.map((f) => {
           const value = String(values[f.name])

@@ -46,7 +46,7 @@ function One({ limit, node, why, ask }: { limit: Limit; node: NodeLine; why: str
         ['Ceiling at the node', format(limit.ceiling)],
       ]} />
       {can(node, 'set_limits') ? (
-        <form className="filters" onSubmit={change} noValidate>
+        <form autoComplete="off" className="filters" onSubmit={change} noValidate>
           <label><span>New value</span>
             <input inputMode="decimal" value={value} disabled={!!why} aria-label={`New value: ${label}`} onChange={(e) => setValue(e.target.value)} />
           </label>

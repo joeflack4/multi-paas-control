@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import type { NodeLine } from '../../shared/api.ts'
 import { plainWords } from '../data/api.ts'
+import { useSession } from '../data/auth.ts'
 import { useNodes, useRefresh, worstFirst } from '../data/nodes.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { Badge, StateBadge } from '../ui/Badge.tsx'
@@ -52,7 +54,10 @@ function Row({ node }: { node: NodeLine }) {
 export function Nodes() {
   const nodes = useNodes()
   const [params, setParams] = useSearchParams()
-  const text = params.get('q') ?? ''
+  // In the call view an address with a filter isn't kept: it could be an old one with another client's name
+  const inView = !!useSession().data?.call_view
+  const [typed, setTyped] = useState('')
+  const text = inView ? typed : params.get('q') ?? ''
   const needle = text.trim().toLowerCase()
   const shown = nodes.data
     ?.filter((n) => [n.client_name, n.label, n.id, n.host, n.region, n.why, n.status?.version, n.state.replace('_', ' ')]
@@ -63,8 +68,8 @@ export function Nodes() {
     <>
       <div className="head">
         <h1>Nodes</h1>
-        <input type="search" aria-label="Filter nodes" placeholder="Filter: client, host, version, state" value={text}
-          onChange={(e) => setParams(e.target.value ? { q: e.target.value } : {}, { replace: true })} />
+        <input type="search" aria-label="Filter nodes" placeholder="Filter: client, host, version, state" value={text} autoComplete="off"
+          onChange={(e) => inView ? setTyped(e.target.value) : setParams(e.target.value ? { q: e.target.value } : {}, { replace: true })} />
       </div>
       {nodes.error ? <ErrorBox error={nodes.error} onRetry={() => void nodes.refetch()} /> : null}
       {nodes.isPending ? <Skeleton rows={7} /> : null}

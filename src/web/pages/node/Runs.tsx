@@ -38,7 +38,7 @@ function Filters({ params, zone, apply, jump }: { params: URLSearchParams; zone:
   )
   const clock = zone ? `client’s clock, ${zone}` : 'your clock'
   return (
-    <form className="filters" onSubmit={submit} onPaste={paste} aria-label="Filter runs">
+    <form autoComplete="off" className="filters" onSubmit={submit} onPaste={paste} aria-label="Filter runs">
       <label><span>Status</span>
         <select value={current.status} onChange={(e) => set('status', e.target.value)}>
           <option value="">Any</option><option value="failed">Failed</option><option value="waiting_for_approval">Waiting</option>

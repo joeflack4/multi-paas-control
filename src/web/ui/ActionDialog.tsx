@@ -119,7 +119,7 @@ export function ActionDialog({ action, onClose }: { action: AnyAction; onClose: 
       ) : null}
 
       {view.name === 'ready' ? (
-        <form onSubmit={(event) => void confirm(event, view.preview)} noValidate>
+        <form autoComplete="off" onSubmit={(event) => void confirm(event, view.preview)} noValidate>
           {changed ? <Notice tone="warn">{here ? 'Something' : 'The node'} changed since you looked. Read this again before you confirm.</Notice> : null}
           <ul className="effects">{view.preview.effects.map((effect) => <li key={effect}>{effect}</li>)}</ul>
           {view.preview.before !== null || view.preview.after !== null ? (

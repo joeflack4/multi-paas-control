@@ -7,6 +7,7 @@ import { sentence } from '../data/format.ts'
 import { ErrorBox } from './basics.tsx'
 import { Boundary } from './Boundary.tsx'
 import { CallBar, ViewBanner } from './Calls.tsx'
+import { OwnAddress } from './OwnAddress.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 
 // Settings joins this list when its page exists. Alerts are on Home, with their number beside it.
@@ -64,7 +65,7 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
         <div key={view?.client_id ?? ''}>
           {view ? <ViewBanner view={view} /> : null}
           <Boundary what="Your call" on={key}><CallBar person={person} /></Boundary>
-          <Boundary what="This page" on={key}><Outlet /></Boundary>
+          <Boundary what="This page" on={key}>{view ? <OwnAddress view={view}><Outlet /></OwnAddress> : <Outlet />}</Boundary>
         </div>
       </main>
     </div>

@@ -35,7 +35,7 @@ export function ViewBanner({ view }: { view: CallView }) {
   const [leaving, setLeaving] = useState(false)
   return (
     <section className="viewbar" aria-label="Call view">
-      <p><Badge tone="info" icon="check">Call view is on</Badge> <span>Only <strong>{view.client_name}</strong> is shown.</span></p>
+      <p><Badge tone="info" icon="check">Call view is on</Badge> <span>Only <strong>{view.client_name}</strong> is shown. What you wrote here that names another client is left out.</span></p>
       <button type="button" onClick={() => setLeaving(true)}>Leave the call view</button>
       {leaving ? <LeaveDialog name={view.client_name} onClose={() => setLeaving(false)} /> : null}
     </section>
@@ -103,7 +103,7 @@ function Running({ call, mayWrite }: { call: Call; mayWrite: boolean }) {
       </div>
       <label className="field">
         <span>Notes for this call <span className="quiet" role="status">{state}</span></span>
-        <textarea rows={2} maxLength={4000} value={notes} readOnly={!mayWrite} onChange={(e) => { setNotes(e.target.value); setState('') }} onBlur={() => void keep()} />
+        <textarea rows={2} autoComplete="off" maxLength={4000} value={notes} readOnly={!mayWrite} onChange={(e) => { setNotes(e.target.value); setState('') }} onBlur={() => void keep()} />
       </label>
       {problem ? <p className="problem" role="alert">The notes weren’t saved. {plainWords(problem)}</p> : null}
       {ending ? (

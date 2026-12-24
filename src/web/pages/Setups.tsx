@@ -23,7 +23,7 @@ export function StartSetup({ clientId, requestId }: { clientId?: string; request
     start.mutate({ client_id: client, request_id: requestId ?? null, connection, database }, { onSuccess: (setup) => void go(`/setups/${setup.id}`) })
   }
   return (
-    <form className="filters" onSubmit={submit} aria-label="Start a setup">
+    <form autoComplete="off" className="filters" onSubmit={submit} aria-label="Start a setup">
       {clientId ? null : (
         <label><span>Client</span><select value={client} onChange={(e) => setClient(e.target.value)}><option value="">Choose…</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       )}

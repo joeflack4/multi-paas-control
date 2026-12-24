@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import type { Call, ClientDetail, ClientLine, ClientState, Home, ProblemState, Session } from '../../shared/api.ts'
+import type { Call, ClientDetail, ClientLine, ClientState, Home, ProblemState } from '../../shared/api.ts'
 import { api } from './api.ts'
 import { queryClient } from './client.ts'
 
@@ -20,28 +20,32 @@ export async function save<T>(path: string, body: unknown): Promise<T> {
 
 const SIGNAL = 'call-view-changed'
 
-/** Nothing that was read before stays: the server now answers for other clients, or for one only. */
-async function viewChanged() {
-  const session = await api<Session>('/session')
-  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== 'session' })
-  queryClient.getMutationCache().clear()
-  queryClient.setQueryData(['session'], session)
+/**
+ * The server now answers for one client only, or for all again. The page is loaded anew, so that nothing stays of what was read, typed, or is still
+ * being asked at a node. Never ends: whoever waits for it would draw the old page once more.
+ */
+function startOver() {
   try { localStorage.setItem(SIGNAL, String(Date.now())) } catch {}
+  window.location.reload()
+  return new Promise<never>(() => {})
 }
-// Other tabs of this browser still show what they read before, so they start over
+// Other tabs of this browser still show what they read before, so they start over too
 window.addEventListener('storage', (event) => { if (event.key === SIGNAL) window.location.reload() })
+// Going back to a page that the browser kept whole would show it as it was then. It's hidden when it's left, and loaded anew
+window.addEventListener('pagehide', (event) => { if (event.persisted) document.documentElement.hidden = true })
+window.addEventListener('pageshow', (event) => { if (event.persisted) window.location.reload() })
 
 export async function turnViewOn(client: string) {
   await api(`/clients/${encodeURIComponent(client)}/call-view`, {})
-  await viewChanged()
+  await startOver()
 }
 export async function leaveView() {
   await api('/call-view/leave', {})
-  await viewChanged()
+  await startOver()
 }
 export async function startCall(client: string, node_id: string | null, call_view: boolean) {
-  await save(`/clients/${encodeURIComponent(client)}/calls`, { node_id, call_view })
-  if (call_view) await viewChanged()
+  await (call_view ? api : save)(`/clients/${encodeURIComponent(client)}/calls`, { node_id, call_view })
+  if (call_view) await startOver()
 }
 
 export const CLIENT_STATES: Record<ClientState, string> = { trial: 'Trial', active: 'Active', paused: 'Paused', ended: 'Ended' }
