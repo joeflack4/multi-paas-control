@@ -99,6 +99,18 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and two 
 - **`stopping`** is true while a run was asked to stop and hasn't yet. Its status stays `running`.
 - **Refused runs** have the status `done` and the outcome `refused`. `reason_code` is null.
 
+In each point of `GET /metrics`, three numbers count some of the runs in `done`. All are whole numbers and may be left out:
+
+| Field | Counts | Left out |
+|---|---|---|
+| `unconfirmed` | Done, but the app's own check didn't agree. A MultiPaaS node sends 0, as this can't happen there | If no agent has a check |
+| `handed_over` | The outcome is neither a success for that agent nor `refused` | If the node doesn't count it |
+| `refused_claims` | The agent said it was done and the app's check disagreed at least once, whatever the final outcome. Runs, not disagreements. Failed and stopped runs aren't counted | If no agent has a check |
+
+Beside `points` there may be `complete_from`, a UTC time. It's there only if the node left out its oldest runs (more than 20,000 in the range). Points before that time are too low. It may be later than the last point: then no point is whole.
+
+`handed_over`, `refused_claims` and `complete_from` were added later. A node without them is still a right one.
+
 `reason_code` groups failures: `cost_limit_run`, `cost_limit_day`, `cost_limit_company`, `too_many_steps`, `model_unreachable`, `model_error`, `tool_failed`, `tool_unsure`, `check_failed`, `cut_off`, `stopped_by_person`, `paused`, `refused`, `other`.
 
 ## Text (`use: text`)

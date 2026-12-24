@@ -92,8 +92,13 @@ export const Metrics = z.object({
   bucket: z.enum(['hour', 'day']),
   points: z.array(z.object({
     at, done: count, /** Those of `done` with the outcome `refused` */ refused: count, failed: count, stopped: count, cost_usd: usd, tokens_in: count, tokens_out: count,
-    seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count, unconfirmed: count.optional(),
+    seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count,
+    /** Those of `done` that the app's check didn't confirm. Missing: no agent has a check */ unconfirmed: count.optional(),
+    /** Those of `done` with an outcome that is neither a success of the agent nor `refused` */ handed_over: count.optional(),
+    /** Runs of `done` where the agent said done and the app's check disagreed at least once. Missing: no agent has a check */ refused_claims: count.optional(),
   })).max(800),
+  /** Only if the node left out its oldest runs: points before this time are too low. It may be after the last point */
+  complete_from: at.optional(),
 })
 
 export const Change = z.object({
