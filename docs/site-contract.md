@@ -1,6 +1,6 @@
 # How the public site hands over requests
 
-**Status: version 1.2, agreed with the site's session on 2026-12-24.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
+**Status: version 1.3, agreed with the site's session on 2026-12-24.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
 
 Schemas: [`src/shared/site-contract.ts`](../src/shared/site-contract.ts). Signature cases: [`contract/site-passes.json`](../contract/site-passes.json).
 
@@ -62,6 +62,17 @@ Answer: 201 (200 if it was sent before) with the state below.
 The site sends `POST /intake/v1/site/payment` (`use: request`) with `event_id`, `customer_id`, `plan` (its id or `null`), `payment` and `at` when a payment starts, fails or ends, or the plan changes. Control shows it and alerts Joe. **It never switches a node off by itself.** An event older than the last one for that customer is kept, and doesn't change the shown state.
 
 Answer: 201 with `{"event_id", "taken": true}`. The same `event_id` again gives 200 with the same answer, and changes nothing. With other contents: 409 `different`. A `customer_id` that Control doesn't know: 404 `not_found`, so send that customer's request first, then this again.
+
+## Deleting
+
+The site decides how long a customer's data is kept, and tells Control. `POST /intake/v1/site/delete` (`use: request`) with `delete_id` (32 random hex characters), `customer_id`, `request_id` (or `null` for everything of this customer) and `at`.
+
+- **One request:** Control deletes what the customer typed in it and its payment details. Its id and state stay, so that the same `request_id` can't come again as something new. Reading its state then gives 404.
+- **Everything:** all of that customer's requests, their contact details and payment events.
+- **A customer who became a client** is Joe's business record by then: what came from the site is deleted, the client and its node stay, and Joe is told. Control never switches a node off because of this.
+- Answer: 200 with `{"delete_id", "taken": true}`, also for a repeat, and also if there was nothing to delete.
+- Control keeps a line in its record that something was deleted and when, without the data.
+- **A safety net:** what the site never asks to delete, Control deletes 27 months after the site last sent anything about that customer, unless they are a client.
 
 ## Errors
 

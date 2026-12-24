@@ -24,11 +24,16 @@ export const SiteRequest = z.strictObject({
 export const SitePayment = z.strictObject({ event_id: hex32, customer_id: line(120), plan: line(60).nullable(), payment: Payment, at })
 export const SitePaymentTaken = z.object({ event_id: hex32, taken: z.literal(true) })
 
+/** `request_id` null: everything of this customer. */
+export const SiteDelete = z.strictObject({ delete_id: hex32, customer_id: line(120), request_id: hex32.nullable(), at })
+export const SiteDeleteTaken = z.object({ delete_id: hex32, taken: z.literal(true) })
+
 export const SiteState = z.enum(['received', 'in_review', 'needs_customer', 'setting_up', 'ready', 'declined', 'cancelled'])
 export const SiteRequestState = z.object({
   request_id: hex32, state: SiteState, updated_at: at, message: z.string().max(500), node_url: z.url({ protocol: /^https$/ }).nullable(),
 })
 
 export type SiteRequest = z.infer<typeof SiteRequest>
+export type SiteDelete = z.infer<typeof SiteDelete>
 export type SitePayment = z.infer<typeof SitePayment>
 export type SiteRequestState = z.infer<typeof SiteRequestState>
