@@ -1,0 +1,22 @@
+# Builds the container and tries it against a Postgres, with made-up settings. It is pushed nowhere and deploys nothing.
+name: Image
+on:
+  pull_request:
+  push: { branches: [main] }
+  workflow_call: # The deploy workflow runs it first
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_PASSWORD: made-up-for-this-check }
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: docker build -t control .
+      - run: scripts/check_image.sh control "${{ job.services.postgres.id }}"

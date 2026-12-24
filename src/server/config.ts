@@ -62,7 +62,7 @@ export const DEV_OWNER_DATABASE = 'postgresql://postgres@127.0.0.1:5544/control'
 export function loadFiles() {
   const load = (file: string) => { if (existsSync(file)) process.loadEnvFile(file) }
   load(join(ROOT, '.env'))
-  if (process.env.CONTROL_DEV !== '1') return
+  if (process.env.CONTROL_DEV !== '1' || process.env.NODE_ENV === 'production') return
   const file = join(LOCAL, 'dev.env')
   load(file)
   process.env.CONTROL_ORIGIN ??= 'http://localhost:4300'
@@ -77,7 +77,10 @@ export function loadFiles() {
 }
 
 export function readConfig(env: Record<string, string | undefined> = process.env): Config {
-  const { data, error } = Env.safeParse(env)
+  // The image sets NODE_ENV=production. Development means made-up nodes and http cookies, so it can't be switched on there
+  if (env.NODE_ENV === 'production' && env.CONTROL_DEV === '1') throw new Error('Settings are wrong. CONTROL_DEV: must not be 1 when NODE_ENV=production')
+  // Hosts such as Cloud Run say the port as PORT
+  const { data, error } = Env.safeParse({ ...env, CONTROL_PORT: env.CONTROL_PORT ?? env.PORT })
   // Names and messages only: a value may be a secret
   if (!data) throw new Error(`Settings are wrong. ${error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('. ')}`)
   return {
