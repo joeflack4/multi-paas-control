@@ -9,12 +9,16 @@ import { callHistoryRoutes } from './calls.ts'
 import { clientRoutes } from './clients.ts'
 import { ROOT, type Config } from './config.ts'
 import type { Db } from './db.ts'
+import { eventRoutes } from './events.ts'
 import { mount, onError, Refused, route, sameSite } from './http.ts'
+import { intakeRoutes, type IntakeOptions } from './intake.ts'
 import { nodeClient, type NodeClientOptions } from './node-client.ts'
 import { nodeRoutes } from './nodes.ts'
 import { checkRecord, readLines } from './record.ts'
+import { requestRoutes } from './requests.ts'
+import { setupRoutes } from './setups.ts'
 
-export interface AppOptions { config: Config; db: Db; webDir?: string; signInsPerMinute?: number; client?: Partial<NodeClientOptions> }
+export interface AppOptions { config: Config; db: Db; webDir?: string; signInsPerMinute?: number; client?: Partial<NodeClientOptions>; intake?: IntakeOptions }
 
 const CSP = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "img-src 'self' data:", "font-src 'self'", "connect-src 'self'", "manifest-src 'self'",
@@ -40,7 +44,7 @@ const baseRoutes = [
 
 export function allRoutes({ config, db, signInsPerMinute = config.dev ? 300 : 20, client }: AppOptions) {
   const ask = nodeClient({ db, encryptionKey: config.encryptionKey, dev: config.dev, ...client })
-  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask), ...callRoutes(ask), ...clientRoutes(), ...callHistoryRoutes()]
+  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask), ...callRoutes(ask), ...clientRoutes(), ...callHistoryRoutes(), ...eventRoutes(), ...requestRoutes(), ...setupRoutes(ask)]
 }
 
 export function createApp(options: AppOptions) {
@@ -59,6 +63,10 @@ export function createApp(options: AppOptions) {
     })
     next()
   })
+
+  // For signed messages only: no session, no person, and a database user of its own
+  if (options.intake) app.use('/intake', intakeRoutes(options.intake))
+  app.use('/intake', (_req, res) => { res.status(404).json({ error: 'There is nothing here.', code: 'not_found' }) })
 
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next() }, sameSite(config), express.json({ limit: '64kb' }))
   mount(app, allRoutes(options), config, db)

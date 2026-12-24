@@ -1,8 +1,10 @@
-/** Made-up clients and nodes for development. Safe to run again. Gives the stand-in the public keys. */
+/** Made-up clients and nodes for development. Safe to run again. Gives the stand-in the public keys, and takes in the keys of the made-up nodes and site. */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { publicText } from '../shared/pass.ts'
+import { eventKeys, publicKeys } from '../standin/events.ts'
+import { siteKey, sitePublicKey } from '../standin/site.ts'
 import { loadFiles, LOCAL, ownerUrl, readConfig } from './config.ts'
 import { connect, type Client } from './db.ts'
 import { makeNodeKey, signingKey } from './keys.ts'
@@ -42,6 +44,14 @@ export async function seed(owner: Client, encryptionKey: Buffer, standin = STAND
   return keys
 }
 
+/** The public halves that the made-up nodes and the made-up site sign with. */
+export async function seedIntake(owner: Client, events: Record<string, Record<string, string>>, site: { kid: string; public_key: string }) {
+  for (const [node, keys] of Object.entries(events)) {
+    for (const [kid, key] of Object.entries(keys)) await owner.query('INSERT INTO node_event_keys (node_id, kid, public_key) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [node, kid, key])
+  }
+  await owner.query('INSERT INTO site_keys (kid, public_key) VALUES ($1, $2) ON CONFLICT DO NOTHING', [site.kid, site.public_key])
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   loadFiles()
   const config = readConfig()
@@ -50,6 +60,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const keys = await seed(owner, config.encryptionKey)
     mkdirSync(LOCAL, { recursive: true })
+    // Made here if the stand-in hasn't run yet: it starts after this, and uses the same files
+    await seedIntake(owner, publicKeys(eventKeys(Object.keys(keys), LOCAL)), sitePublicKey(siteKey(LOCAL)))
     writeFileSync(join(LOCAL, 'standin-keys.json'), `${JSON.stringify(keys, null, 1)}\n`)
     console.log(`${Object.keys(keys).length} made-up nodes are ready. Their public keys are in .local/standin-keys.json`)
   } finally {

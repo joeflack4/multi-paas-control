@@ -1,7 +1,8 @@
 /** Things that only somebody at the server's command line may do. Uses the owner's database user. */
 import { makeLink, revokePasskeys } from './auth.ts'
 import { loadFiles, ownerUrl } from './config.ts'
-import { connect, type Db } from './db.ts'
+import { connect, tx, type Db } from './db.ts'
+import { addSiteKey, setNodeAddress } from './local-actions.ts'
 import { createDatabase, migrate } from './migrate.ts'
 import { checkRecord } from './record.ts'
 import { plural } from './words.ts'
@@ -13,10 +14,14 @@ const HELP = `npm run control -- <what>
                           passkeys end and they are signed out everywhere
   revoke-passkeys "<name>"
                           Ends all passkeys of a person and signs them out everywhere, now
+  add-site-key <kid> <public>
+                          Takes in the public half of the public site's key, so that the site can hand over requests
+  node-address <node> <address>
+                          Changes where a node is. Only here: the app itself can't
   check-record            Looks whether a line of the record was changed`
 
 loadFiles()
-const [what, name] = process.argv.slice(2)
+const [what, name, value] = process.argv.slice(2)
 
 async function withOwner(work: (db: Db) => Promise<void>) {
   const db = connect(ownerUrl())
@@ -37,6 +42,11 @@ try {
   else if (what === 'recovery-link' && name) await link(name)
   else if (what === 'revoke-passkeys' && name) {
     await withOwner(async (db) => console.log(`Ended ${plural(await revokePasskeys(db, name), 'passkey')}, and signed them out everywhere.\nFor an owner: recovery-link makes a new one.`))
+  } else if (what === 'add-site-key' && name && value) {
+    await withOwner(async (db) => console.log(await tx(db, (client) => addSiteKey(client, name, value)) ? `The key ${name} is taken in` : `The key ${name} is there already`))
+  } else if (what === 'node-address' && name && value) {
+    await withOwner((db) => tx(db, (client) => setNodeAddress(client, name, value, process.env.CONTROL_DEV === '1')))
+    console.log(`${name} is at ${value} now`)
   } else if (what === 'check-record') {
     await withOwner(async (db) => {
       const { ok, lines, broken_at } = await checkRecord(db)

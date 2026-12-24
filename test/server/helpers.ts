@@ -7,6 +7,7 @@ import { sha256, verifyPass, type PassClaims } from '../../src/shared/pass.ts'
 import { createApp, type AppOptions } from '../../src/server/app.ts'
 import { readConfig } from '../../src/server/config.ts'
 import { connect, type Db } from '../../src/server/db.ts'
+import type { IntakeOptions } from '../../src/server/intake.ts'
 import { makeNodeKey } from '../../src/server/keys.ts'
 import { createDatabase, migrate } from '../../src/server/migrate.ts'
 import { passkeyAbout } from '../../src/server/sessions.ts'
@@ -25,14 +26,17 @@ export async function database() {
   await migrate(url.href)
   const app = new URL(url)
   app.username = 'control_app'
+  const narrow = new URL(url)
+  narrow.username = 'control_intake'
   const owner = connect(url.href)
   const db = connect(app.href)
+  const intakeDb = connect(narrow.href)
   cleanUp.push(async () => {
-    await Promise.all([db.end(), owner.end()])
+    await Promise.all([db.end(), owner.end(), intakeDb.end()])
     await admin.query(`DROP DATABASE ${name} WITH (FORCE)`)
     await admin.end()
   })
-  return { db, owner, appUrl: app.href, ownerUrl: url.href }
+  return { db, owner, intakeDb, appUrl: app.href, intakeUrl: narrow.href, ownerUrl: url.href }
 }
 
 export const testConfig = (env: Record<string, string> = {}) => readConfig({
@@ -70,10 +74,10 @@ export class Browser {
   post = (path: string, body: unknown = {}, headers?: Record<string, string | undefined>) => this.send('POST', path, body, headers)
 }
 
-export async function server(options: Partial<AppOptions> = {}) {
+export async function server({ intake, ...options }: Partial<Omit<AppOptions, 'intake'>> & { intake?: Partial<IntakeOptions> } = {}) {
   const dbs = await database()
   const config = options.config ?? testConfig()
-  const url = await listen(createApp({ config, db: dbs.db, ...options }))
+  const url = await listen(createApp({ config, db: dbs.db, intake: { db: dbs.intakeDb, ...intake }, ...options }))
   const signedIn = async (role: Role, rights: { may_read_text?: boolean; may_decide?: boolean; name?: string } = {}) => {
     const id = randomBytes(16).toString('hex')
     const token = randomBytes(32).toString('base64url')

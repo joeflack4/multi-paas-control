@@ -12,6 +12,7 @@
     "db": "node scripts/db.mjs",
     "control": "tsx src/server/cli.ts",
     "seed": "tsx src/server/seed.ts",
+    "demo:site-request": "tsx scripts/demo_site_request.ts",
     "contract": "node scripts/make_contract.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
