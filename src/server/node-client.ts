@@ -58,7 +58,7 @@ export function nodeClient({ db, encryptionKey, dev, timeoutMs = 20_000, find = 
 }
 
 const STATUS: Record<z.infer<typeof ErrorCode>, number> = {
-  wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, not_found: 404, unsupported: 404, changed: 409, maybe_done: 409,
+  wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, decisions_off: 403, not_found: 404, unsupported: 404, changed: 409, maybe_done: 409,
   wrong_state: 409, paused: 409, paused_by_client: 403, node_fault: 503,
   looser: 422, above_ceiling: 422, invalid: 422, too_many: 429,
 }

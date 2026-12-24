@@ -58,6 +58,7 @@ const PROBLEMS: Record<NodeProblem, Problem> = {
   switched_off: [409, 'The client switched the connection off'],
   changes_off: [409, 'The client allows Control to look, but not to change anything'],
   text_off: [409, 'The client doesn\'t allow Control to see text'],
+  decisions_off: [409, 'The client doesn\'t allow Control to approve or refuse for them'],
   not_found: [404, 'The node doesn\'t have this'],
   unsupported: [404, 'This node\'s version can\'t do this'],
   wrong_state: [409, 'The run is no longer in a state where this is possible', 'changed'],
