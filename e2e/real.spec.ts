@@ -70,7 +70,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
     await expect(page.locator('body')).not.toContainText(/Pine Dental|Lakeside/)
   }
   await page.goto('/nodes/harbor-books-main')
-  await expect(page.getByRole('region', { name: 'Call' })).toContainText('Harbor Books')
+  await expect(page.getByRole('region', { name: 'Call', exact: true })).toContainText('Harbor Books')
   await page.getByRole('button', { name: 'End the call' }).click()
   await page.getByRole('dialog').getByLabel('Outcome, in one line').fill('All is well')
   await page.getByRole('dialog').getByRole('button', { name: 'End the call' }).click()
