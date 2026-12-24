@@ -1,6 +1,6 @@
 # How Control talks to a node
 
-**Status: proposal 2, 2026-12-24.** Changed after the first stand-in was built: see [the end](#changed-since-proposal-1). The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
+**Status: agreed, 2026-12-24.** The node's side is being built in MultiPaaS. Changed after the first stand-in was built: see [the end](#changed-since-proposal-1). The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
 
 Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signature cases that both sides run: [`contract/control-passes.json`](../contract/control-passes.json).
 
@@ -18,6 +18,7 @@ Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signat
 
 - **Control to node:** an Ed25519 key pair for each node. Control keeps the private half. The node has only the public half, in a setting, as a list so that keys can be changed without a gap: `AGENTS_CONTROL_PUBLIC_KEYS` = `{"<kid>": "<base64url of 32 bytes>"}`.
 - **Node to Control (events):** another pair, the other way round. The node keeps the private half.
+- Other settings: `AGENTS_CONTROL_NODE` (the node's id, for `aud`), `AGENTS_CONTROL_URL`, and `AGENTS_CONTROL_EVENT_KEY` = `{"kid", "key"}`, the 32 private bytes as base64url.
 - No list set means no connection: every `/control/` address answers 404.
 
 ## The pass
@@ -47,7 +48,7 @@ Then, in this order: `switched_off`, `unsupported`, then `changes_off` or `text_
 
 ## What the client allows
 
-Set at the node by the client: `connection` is `full`, `read` or `off`, and `text` is `true` or `false`. Default for a new node: `full`, and `text` is `false`.
+Set at the node by the client: `connection` is `full`, `read` or `off`, and `text` is `true` or `false`. A node starts as its deployment says (`AGENTS_CONTROL_CONNECTION`), and that is `off` if nothing is said. `text` starts as `false`. After that, only an owner at the client changes it, in the node's own dashboard.
 
 | State | Answer |
 |---|---|
@@ -68,7 +69,7 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 | 409 | `changed` | The state isn't what `expected` said |
 | 409 | `maybe_done` | A retry could repeat a change |
 | 409 | `wrong_state` | Such as stopping a run that ended |
-| 409 | `paused` | A retry while its agent is paused |
+| 409 | `paused` | A retry or a decision while its agent is paused |
 | 403 | `paused_by_client` | Control can't resume what the client paused |
 | 422 | `looser`, `above_ceiling`, `invalid` | |
 | 429 | `too_many` | A retry above `runs_per_minute`, or more requests than the node wants to answer |
@@ -94,7 +95,7 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 - **`stopping`** is true while a run was asked to stop and hasn't yet. Its status stays `running`.
 - **Refused runs** have the status `done` and the outcome `refused`. `reason_code` is null.
 
-`reason_code` groups failures: `cost_limit_run`, `cost_limit_day`, `cost_limit_company`, `too_many_steps`, `model_unreachable`, `model_error`, `tool_failed`, `tool_unsure`, `check_failed`, `cut_off`, `stopped_by_person`, `refused`, `other`.
+`reason_code` groups failures: `cost_limit_run`, `cost_limit_day`, `cost_limit_company`, `too_many_steps`, `model_unreachable`, `model_error`, `tool_failed`, `tool_unsure`, `check_failed`, `cut_off`, `stopped_by_person`, `paused`, `refused`, `other`.
 
 ## Text (`use: text`)
 
@@ -109,7 +110,7 @@ Every body has `action_id` (made by Control). Sending the same one again with th
 | `POST /runs/{id}/stop` | |
 | `POST /runs/{id}/decision` | `approval_id`, `approve` |
 | `POST /runs/{id}/retry` | Starts a new run from the same message, only if the old one `failed` or was `stopped` and no change was made or may have been made. Gives the new run's id |
-| `POST /pause`, `POST /resume` | `agent`, or `null` for all. New runs get a clear refusal. Runs that work already may end. Waiting ones stay. **Control can resume only what Control paused** |
+| `POST /pause`, `POST /resume` | `agent`, or `null` for all. Working runs stop before their next step. A new run is made and ends at once. Both are `stopped` with the `reason_code` `paused`. Waiting ones keep waiting, and a decision gets 409 `paused`. **Control can resume only what Control paused** |
 | `PUT /agents/{agent}/tools/{tool}` | `mode`: `ask`, `off`, or `null` for what the file says. `expected` |
 | `PUT /limits/{name}` | `value`, or `null` for what the file says. At most `ceiling`. `expected` |
 
@@ -141,3 +142,4 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 - Control can't resume a pause that the client made.
 - An `action_id` used again for something else is refused. Errors aren't remembered.
 - Said clearly: the order of refusals, UTC days, defaults for `GET /runs`, what refused runs look like.
+- Agreed with the MultiPaaS session: a pause stops working runs before their next step, and a node's connection is off unless its deployment says otherwise.

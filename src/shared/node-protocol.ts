@@ -13,7 +13,7 @@ const words = z.string().max(500)
 export const RunStatus = z.enum(['running', 'waiting_for_approval', 'done', 'failed', 'stopped'])
 export const ReasonCode = z.enum([
   'cost_limit_run', 'cost_limit_day', 'cost_limit_company', 'too_many_steps', 'model_unreachable', 'model_error',
-  'tool_failed', 'tool_unsure', 'check_failed', 'cut_off', 'stopped_by_person', 'refused', 'other',
+  'tool_failed', 'tool_unsure', 'check_failed', 'cut_off', 'stopped_by_person', 'paused', 'refused', 'other',
 ]).catch('other')
 export const ToolMode = z.enum(['on', 'ask', 'off'])
 export const ConnectionMode = z.enum(['full', 'read', 'off'])
