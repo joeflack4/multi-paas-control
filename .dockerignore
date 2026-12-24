@@ -1,0 +1,10 @@
+# Only what the build needs gets in. No .env, no .local, no made-up nodes
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!migrations
+!e2e
+!src
+src/standin

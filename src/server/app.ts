@@ -47,7 +47,7 @@ export function createApp(options: AppOptions) {
   app.use((_req, res, next) => {
     res.set({
       'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
-      'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
+      'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin', 'X-Robots-Tag': 'noindex',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
       ...(config.dev ? {} : { 'Strict-Transport-Security': 'max-age=31536000' }),
     })
@@ -57,6 +57,7 @@ export function createApp(options: AppOptions) {
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next() }, sameSite(config), express.json({ limit: '64kb' }))
   mount(app, allRoutes(options), config, db)
   app.use('/api', (_req, res) => { res.status(404).json({ error: 'There is nothing here.', code: 'not_found' }) })
+  app.use('/robots.txt', (_req, res) => { res.type('text/plain').send('User-agent: *\nDisallow: /\n') })
 
   const page = join(webDir, 'index.html')
   if (existsSync(page)) {
