@@ -12,6 +12,8 @@ npm run dev                                   # Database, made-up nodes, server 
 CONTROL_DEV=1 npm run control -- setup-link   # The link for the first owner. Open it and make a passkey
 ```
 
-`npm run control` lists what else the command line can do, such as a link for an owner who lost their passkey. Settings are in [.env.example](.env.example).
+`npm run control` lists what else the command line can do, such as a link for an owner who lost their passkey, or ending all passkeys of a person at once. Settings are in [.env.example](.env.example).
+
+**The local database is for development only.** The Postgres that `npm run dev` starts asks nobody for a password, so every program on your computer can read and change it. Keep only made-up data in it. Outside development, Control starts only with a database that proves who it is (`sslmode=verify-full`), and without the owner's database address.
 
 Checks: `npm test`, `npm run typecheck`, `npm run e2e` (pages with made-up answers) and `npm run e2e:real` (pages, server and made-up nodes together).

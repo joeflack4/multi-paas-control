@@ -86,20 +86,23 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their t
 | Danger | Answer |
 |---|---|
 | Someone gets Joe's password | There is none. Sign-in is with a passkey from the first version |
-| Someone uses an open session | Sessions end after 12 hours, or 30 minutes without use. A risky action asks for the passkey again |
+| Someone gets a lost passkey | A recovery ends the older passkeys and signs out everywhere. `revoke-passkeys` on the command line does it at once |
+| Someone uses an open session | Sessions end after 12 hours, or 30 minutes without use. What an open page asks by itself doesn't count as use. A risky action, and each look at text, asks for the passkey again: one use opens that one thing, once, within 5 minutes. Signing in doesn't count |
+| A stranger tries to block sign-in | Tries are counted for each address, and for each IPv6 /64 |
 | A web page makes the browser act | Strict cookies, an origin check, a required header, a strict content policy |
 | An action by mistake | Two steps: the server says what will happen, then the same person confirms within 5 minutes. If the node changed in between, it asks again |
-| Someone hides what they did | The app's database user can only add to the record. Each line holds a hash of the one before. The node keeps its own record too |
+| Someone hides what they did | The app's database user can only add to the record. Each line holds a hash of the one before. The node keeps its own record too. Refusals of signed-in people are written down, a few a minute for each |
 | The database leaks | Node keys are encrypted with a key that isn't in the database |
-| The app is taken over | It holds no cloud keys. Hosting changes go through GitHub workflows. Clients can switch the connection off. The node never lets Control loosen a tool |
-| Something from a node or the site attacks the app | Checked against a schema, size limits, shown as text only |
+| The app is taken over | It holds no cloud keys, and doesn't start with the database owner's address. Its database user can't make a person or a passkey: that takes a link from the command line. Whoever holds this user can still make a session for a person who is there. Hosting changes go through GitHub workflows. Clients can switch the connection off. The node never lets Control loosen a tool |
+| Something from a node or the site attacks the app | Checked against a schema, size limits, no control characters, shown as text only. What can't be kept counts as a bad answer, so a node can't freeze how it looks |
+| Someone stands between the app and its database | Outside development the database must prove who it is (TLS with `verify-full`). The local one trusts every program, and is for made-up data only |
 | A node address points inside our network | HTTPS only, no private addresses, no redirects. Local addresses only in development |
 
 **What the client's switch does, honestly:** it stops this app, and anyone who breaks into it. It doesn't stop the host: whoever runs the node's cloud project can still reach its database. Say it that way to clients. A client who wants more runs the node in their own account.
 
 **More rules**
-- **One client's assistants can be stopped by a helper. Everyone's can't.** What touches a whole node (pause all, a limit) asks for the passkey again. Many changes in a short time, across nodes, do too.
-- **Approving for a client is off unless the client allows it at the node,** like text. A refund is their business decision.
+- **One client's assistants can be stopped by a helper. Everyone's can't.** What touches a whole node (pause or resume all, any limit) asks for the passkey each time, and so does each resume. After 5 changes by one person in 10 minutes, or the same kind of change at 3 nodes, each further one does too, and the preview says why.
+- **Approving for a client is off unless the client allows it at the node,** like text. Control doesn't offer it unless the node says so. A refund is their business decision.
 - **Nothing that a customer typed becomes an id, a file name, a command or a workflow input.** Joe chooses each node's id himself.
 - **Updates:** Control opens a pull request that changes a client's file. Joe merges it on GitHub, with his sign-in there. Control can't merge or deploy.
 - **Online:** node keys live in a key service that signs and never gives the key out, so a break-in can sign only while it lasts, and each signing is logged outside the app.
