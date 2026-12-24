@@ -40,7 +40,7 @@ const baseRoutes = [
     node: text.optional(), client: text.optional(), person: text.optional(), kind: text.optional(), before: id.optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
   }), ({ db, only }, filter) => {
     if (only && filter.client && filter.client !== only) throw new Refused(404, 'not_found', 'There is no such client')
-    return readLines(db, only ? { ...filter, client: only } : filter)
+    return readLines(db, filter, only)
   }),
   route('get', '/api/record/check', { role: 'viewer' }, z.strictObject({}), ({ db }) => checkRecord(db)),
 ]

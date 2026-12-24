@@ -2,6 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { Call, RecordLine } from '../shared/api.ts'
+import { ownLines, ownWords } from './call-view.ts'
 import { tx, type Client } from './db.ts'
 import { Refused, route } from './http.ts'
 import { addLine } from './record.ts'
@@ -33,7 +34,8 @@ export async function noteOnCall(db: Client, person: { id: string; name: string 
 /** The person's running call, if this session may see it. */
 async function current(db: Client, personId: string, only: string | null): Promise<Call | null> {
   const [call] = await callsWhere(db, 'k.person_id = $1 AND k.ended_at IS NULL AND ($2::text IS NULL OR k.client_id = $2)', [personId, only])
-  return call ?? null
+  // Its notes stay as they are: they are being written in the call itself, and saving them must not lose any
+  return call ? { ...call, done: ownLines(await ownWords(db, only), call.done) } : null
 }
 
 async function clientName(db: Client, clientId: string) {

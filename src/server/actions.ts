@@ -359,14 +359,14 @@ async function recent(db: Client, person: Person, type: AnyAction['type']): Prom
   return row!
 }
 
-interface New { action: AnyAction; person: Person; node_id: string | null; shown: Omit<Plan, 'risky'>; expected?: unknown; risky: boolean; loosens: boolean }
+interface New { action: AnyAction; person: Person; node_id: string | null; shown: Omit<Plan, 'risky'>; expected?: unknown; risky: boolean; loosens: boolean; inView: boolean }
 /** Keeps what the person sees, for the confirmation. */
-async function keep(db: Db, { action, person, node_id, shown, expected, risky, loosens }: New): Promise<ActionPreview> {
+async function keep(db: Db, { action, person, node_id, shown, expected, risky, loosens, inView }: New): Promise<ActionPreview> {
   const id = randomBytes(16).toString('hex')
   const { rows: [row] } = await db.query<{ expires_at: Date }>(
     `INSERT INTO actions (id, person_id, node_id, request, shown, expected, risky, loosens, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes') RETURNING expires_at`,
     [id, person.id, node_id, action, shown, expected === undefined ? null : JSON.stringify(expected), risky, loosens])
-  const why = passkeyWhy(action, risky, await recent(db, person, action.type))
+  const why = passkeyWhy(action, risky, await recent(db, person, action.type), inView)
   return {
     id, title: shown.title, effects: shown.effects, before: shown.before ?? null, after: shown.after ?? null, warnings: shown.warnings ?? [],
     passkey: why !== null, passkey_why: why, expires_at: row!.expires_at.toISOString(),
@@ -375,14 +375,14 @@ async function keep(db: Db, { action, person, node_id, shown, expected, risky, l
 
 export function actionRoutes(ask: NodeClient) {
   return [
-    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: z.union([ActionRequest, LocalAction]) }), async ({ db, config, person, note }, { action }): Promise<ActionPreview> => {
+    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: z.union([ActionRequest, LocalAction]) }), async ({ db, config, person, note, only }, { action }): Promise<ActionPreview> => {
       if (isLocal(action)) {
         if (!mayDo(action.type, false, person)) {
           await note({ person, kind: 'action.refused', what: `Not allowed for this person: ${action.type}` })
           throw new Refused(403, 'not_allowed', 'You may not do this')
         }
         const { node, shown } = await planLocal(db, config, action)
-        return keep(db, { action, person, node_id: node?.id ?? null, shown, risky: true, loosens: false })
+        return keep(db, { action, person, node_id: node?.id ?? null, shown, risky: true, loosens: false, inView: !!only })
       }
       const node = await getNode(db, action.node_id)
       const refuse = async () => {
@@ -394,11 +394,11 @@ export function actionRoutes(ask: NodeClient) {
       const { risky, loosens = false, expected, ...shown } = await plan(db, ask, node, person, action)
       if (!mayDo(action.type, loosens, person)) throw await refuse()
       toNode(action, '0'.repeat(32), expected) // Fails now rather than after the confirmation
-      return keep(db, { action, person, node_id: node.id, shown, expected, risky, loosens })
+      return keep(db, { action, person, node_id: node.id, shown, expected, risky, loosens, inView: !!only })
     }),
 
     // Open to every role, because the rights for this action are checked inside: a refusal is on record
-    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, config, person, session, note }, input): Promise<ActionResult> => {
+    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, config, person, session, note, only }, input): Promise<ActionResult> => {
       const begun = await tx(db, async (client) => {
         // One confirm at a time for each person, so that many at once are counted too
         await client.query('SELECT person_turn($1)', [person.id])
@@ -417,7 +417,7 @@ export function actionRoutes(ask: NodeClient) {
           await addLine(client, { ...line, kind: 'action.refused', outcome: 'refused' })
           return no('not_allowed', 'You may not do this', 403)
         }
-        const why = passkeyWhy(row.request, row.risky, await recent(client, person, row.request.type))
+        const why = passkeyWhy(row.request, row.risky, await recent(client, person, row.request.type), !!only)
         if (why && !(await takePasskeyUse(client, session.hash, { action: row.id }))) return no('passkey_needed', why, 403)
         if (isLocal(row.request)) {
           // All in this transaction: done and on record, or neither

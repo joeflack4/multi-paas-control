@@ -1,6 +1,7 @@
 /** The list of who did what. It can only grow. The database fills in the number, the time and the hashes (migrations/001_base.sql). */
 import type { RecordCheck, RecordLine } from '../shared/api.ts'
 import { sha256 } from '../shared/pass.ts'
+import { ownLines, ownWords } from './call-view.ts'
 import type { Client, Db } from './db.ts'
 
 export interface NewLine {
@@ -20,17 +21,17 @@ export async function addLine(db: Client, line: NewLine): Promise<number> {
 }
 
 export interface RecordFilter { node?: string; client?: string; person?: string; kind?: string; before?: number; limit: number }
-/** `kind` may be the first part, such as "auth". `person` is an id or a name. */
-export async function readLines(db: Db, f: RecordFilter): Promise<{ lines: RecordLine[]; next: number | null }> {
+/** `kind` may be the first part, such as "auth". `person` is an id or a name. `only`: the client of the call view, and then a page may be shorter. */
+export async function readLines(db: Db, f: RecordFilter, only: string | null = null): Promise<{ lines: RecordLine[]; next: number | null }> {
   const { rows } = await db.query<RecordLine>(
     `SELECT n, at, person, kind, node_id, node_label, client_id, what, reason, outcome FROM record
      WHERE ($1::text IS NULL OR node_id = $1) AND ($2::text IS NULL OR client_id = $2) AND ($3::text IS NULL OR person_id = $3 OR person = $3)
        AND ($4::text IS NULL OR kind = $4 OR starts_with(kind, $4 || '.')) AND ($5::bigint IS NULL OR n < $5)
      ORDER BY n DESC LIMIT $6`,
-    [f.node, f.client, f.person, f.kind, f.before, f.limit + 1],
+    [f.node, only ?? f.client, f.person, f.kind, f.before, f.limit + 1],
   )
   const lines = rows.slice(0, f.limit)
-  return { lines, next: rows.length > f.limit ? lines.at(-1)!.n : null }
+  return { lines: ownLines(await ownWords(db, only), lines), next: rows.length > f.limit ? lines.at(-1)!.n : null }
 }
 
 interface Row { n: number; at: Date; before_hash: string; hash: string; [column: string]: unknown }

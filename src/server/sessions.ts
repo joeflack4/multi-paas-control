@@ -42,7 +42,8 @@ export async function startSession(db: Client, config: Config, res: Response, pe
   const { rows: [ran] } = await db.query<{ view: string }>(
     `SELECT call_view_client_id AS view FROM sessions WHERE person_id = $1 AND call_view_client_id IS NOT NULL
        AND (created_at < now() - interval '12 hours' OR last_used_at < now() - interval '30 minutes') ORDER BY last_used_at DESC LIMIT 1`, [personId])
-  await db.query(`DELETE FROM sessions WHERE created_at < now() - interval '12 hours' OR last_used_at < now() - interval '30 minutes'`)
+  // Somebody else's that ran out in the view stays until they sign in, or they would come back without it
+  await db.query(`DELETE FROM sessions WHERE (created_at < now() - interval '12 hours' OR last_used_at < now() - interval '30 minutes') AND (call_view_client_id IS NULL OR person_id = $1)`, [personId])
   const token = newToken()
   await db.query('INSERT INTO sessions (token_hash, person_id, call_view_client_id) VALUES ($1, $2, $3)', [sha256(token), personId, view ?? ran?.view ?? null])
   res.cookie(cookieName(config), token, { ...cookieOptions(config), maxAge: 12 * 3600_000 })

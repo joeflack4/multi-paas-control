@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { Client as ClientSql } from './db.ts'
 import { tx } from './db.ts'
+import { ownCalls, ownWords } from './call-view.ts'
 import { callsWhere } from './calls.ts'
 import type { ClientDetail, ClientInfo, ClientLine, Contact, Home, Note, Problem } from '../shared/api.ts'
 import { Refused, route } from './http.ts'
@@ -65,35 +66,37 @@ export function clientRoutes() {
   const one = z.strictObject({ client: id })
   return [
     route('get', '/api/home', viewer, z.strictObject({}), async ({ db, only }): Promise<Home> => {
+      const fit = await ownWords(db, only)
       const nodes = await listNodes(db, only)
       const gone = only ? null : await readDeletions(db)
       const requests = only ? null : await readRequests(db, { state: 'received' }, PAGE.home)
       return {
-        problems: await readProblems(db, only, true),
+        problems: fit(await readProblems(db, only, true), (p) => [p.title]),
         nodes: nodes.filter((n) => n.state !== 'healthy'),
         waiting: nodes.filter((n) => (n.status?.counts.waiting ?? 0) > 0),
         deletions: gone?.deletions ?? null, deletions_more: gone?.more ?? false,
         requests: requests?.requests ?? null, requests_more: !!requests?.next, requests_skipped: requests?.skipped ?? 0,
-        calls: await callsWhere(db, `($1::text IS NULL OR k.client_id = $1) AND k.started_at > now() - interval '7 days'`, [only]),
+        calls: ownCalls(fit, await callsWhere(db, `($1::text IS NULL OR k.client_id = $1) AND k.started_at > now() - interval '7 days'`, [only])),
       }
     }),
 
     route('get', '/api/clients', viewer, z.strictObject({}), async ({ db, only }): Promise<{ clients: ClientLine[] }> => {
       const { rows } = await db.query<ClientInfo>(`SELECT ${COLUMNS} FROM clients WHERE $1::text IS NULL OR id = $1 ORDER BY name, id`, [only])
       const nodes = await listNodes(db, only)
-      const problems = await readProblems(db, only, true)
+      const problems = (await ownWords(db, only))(await readProblems(db, only, true), (p) => [p.title])
       return {
         clients: rows.map((c) => ({ ...c, nodes: nodes.filter((n) => n.client_id === c.id), open_problems: problems.filter((p) => p.client_id === c.id).length })),
       }
     }),
 
-    route('get', '/api/clients/:client', viewer, one, async ({ db }, { client }): Promise<ClientDetail> => {
+    route('get', '/api/clients/:client', viewer, one, async ({ db, only }, { client }): Promise<ClientDetail> => {
+      const fit = await ownWords(db, only)
       const info = await getClient(db, client)
       const contacts = await db.query<Contact>('SELECT id, name, role, email, phone, reach FROM contacts WHERE client_id = $1 ORDER BY created_at, id', [client])
       const notes = await db.query<Note>('SELECT id, body, person, created_at, changed_at FROM notes WHERE client_id = $1 ORDER BY created_at DESC, id', [client])
       return {
-        client: info, contacts: contacts.rows, notes: notes.rows, problems: await readProblems(db, client, false),
-        nodes: await listNodes(db, client), calls: await callsWhere(db, 'k.client_id = $1', [client]),
+        client: info, contacts: fit(contacts.rows, (c) => [c.name, c.role, c.email, c.phone, c.reach]), notes: fit(notes.rows, (n) => [n.body]), problems: fit(await readProblems(db, client, false), (p) => [p.title]),
+        nodes: await listNodes(db, client), calls: ownCalls(fit, await callsWhere(db, 'k.client_id = $1', [client])),
       }
     }),
 
