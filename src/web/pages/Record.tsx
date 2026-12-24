@@ -10,6 +10,7 @@ import { useNodeContext } from './node/Node.tsx'
 
 const KINDS: Record<string, string> = {
   'auth.login': 'Sign-in', 'auth.logout': 'Sign-out', 'auth.register': 'New passkey', 'action.confirmed': 'Action', 'text.read': 'Text read',
+  'call.started': 'Call started', 'call.ended': 'Call ended', 'view.on': 'Call view on', 'view.off': 'Call view off', 'node.checked': 'Check',
 }
 const KEYS = ['node', 'client', 'person', 'kind'] as const
 

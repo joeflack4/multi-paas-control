@@ -1,34 +1,40 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router'
-import type { Person } from '../../shared/api.ts'
+import type { CallView, Person } from '../../shared/api.ts'
 import { signOut } from '../data/auth.ts'
 import { sentence } from '../data/format.ts'
 import { ErrorBox } from './basics.tsx'
+import { CallBar, ViewBanner } from './Calls.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 
-// Home, Clients, Alerts, Requests, Setups and Settings join this list when their pages exist.
+// Alerts, Requests, Setups and Settings join this list when their pages exist.
+// `inView`: it shows nothing of other clients, so it stays in the menu during the call view.
 const MENU = [
-  { to: '/nodes', label: 'Nodes' },
-  { to: '/record', label: 'Record' },
+  { to: '/', label: 'Home', inView: true },
+  { to: '/clients', label: 'Clients', inView: true },
+  { to: '/nodes', label: 'Nodes', inView: true },
+  { to: '/record', label: 'Record', inView: true },
 ]
 
 export function DemoMark() {
   return <span className="demo">Made-up data</span>
 }
 
-export function Frame({ person, demo }: { person: Person; demo: boolean }) {
+export function Frame({ person, demo, view }: { person: Person; demo: boolean; view: CallView | null }) {
   const [error, setError] = useState<unknown>(null)
   const leave = () => { setError(null); signOut().catch(setError) }
+  // Never a client's name in a title: titles are kept in the browser's history and suggested in its address bar
+  useEffect(() => { document.title = view ? 'Call view · MultiPaaS Control' : 'MultiPaaS Control' }, [!!view])
   return (
     <div className="frame">
       <a className="skip" href="#main">Skip to the page</a>
       <header className="side">
         <div className="brand">
-          <Link to="/nodes">MultiPaaS Control</Link>
+          <Link to="/">MultiPaaS Control</Link>
           {demo ? <DemoMark /> : null}
         </div>
         <nav aria-label="Menu">
-          {MENU.map((item) => <NavLink key={item.to} to={item.to}>{item.label}</NavLink>)}
+          {MENU.filter((item) => !view || item.inView).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'}>{item.label}</NavLink>)}
         </nav>
         <div className="who">
           <span><strong>{person.name}</strong> <span className="quiet">{sentence(person.role)}</span></span>
@@ -38,7 +44,12 @@ export function Frame({ person, demo }: { person: Person; demo: boolean }) {
       </header>
       <main id="main" tabIndex={-1}>
         {error ? <ErrorBox error={error} onRetry={leave} title="Sign out failed." /> : null}
-        <Outlet />
+        {/* A new key when the view changes, so that nothing that was on screen stays */}
+        <div key={view?.client_id ?? ''}>
+          {view ? <ViewBanner view={view} /> : null}
+          <CallBar person={person} />
+          <Outlet />
+        </div>
       </main>
     </div>
   )

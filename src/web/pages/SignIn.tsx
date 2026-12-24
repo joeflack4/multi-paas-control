@@ -69,7 +69,7 @@ export function Setup() {
     event.preventDefault()
     void run(async () => {
       await register(token!, name.trim())
-      await navigate('/nodes', { replace: true })
+      await navigate('/', { replace: true })
     })
   }
   return (

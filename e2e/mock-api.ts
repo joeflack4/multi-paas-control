@@ -2,6 +2,7 @@
 import type { ActionPreview, ActionRequest, ActionResult, RunLine } from '../src/shared/api.ts'
 import { callAnswer } from './call-mock.ts'
 import { makeWorld, owner, type World } from './fixtures.ts'
+import { mockClients } from './mock-clients.ts'
 
 export interface Reply { status: number; body: unknown }
 export interface MockOptions {
@@ -20,8 +21,9 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
   let previews = 0
   let changed = options.confirm === 'changed_once'
   let again = options.confirm === 'passkey_needed_once'
+  const clients = mockClients(world)
 
-  const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo })
+  const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo, call_view: world.person ? clients.callView() : null })
   const short = (run: RunLine & { steps?: unknown }): RunLine => {
     const { id, org_id, user_id, agent, agent_version, model, status, stopping, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at } = run
     return { id, org_id, user_id, agent, agent_version, model, status, stopping, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at }
@@ -44,14 +46,16 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     if (key === 'POST /auth/logout') { world.person = null; return ok({ ok: true }) }
     if (!world.person) return fail(401, 'not_signed_in', 'Sign in first.')
 
-    if (key === 'GET /nodes') return ok({ nodes: world.nodes })
-    const call = callAnswer(world, key, q)
+    const theirs = clients.handle(key, body)
+    if (theirs) return theirs
+    if (key === 'GET /nodes') return ok({ nodes: clients.nodes() })
+    const call = callAnswer({ ...world, nodes: clients.nodes() }, key, q)
     if (call) return call
     if (key === 'GET /record/check') return ok({ ok: true, lines: world.record.length, broken_at: null })
     if (key === 'GET /record') {
       const before = Number(q.get('before') || Infinity)
       const limit = Number(q.get('limit') || 50)
-      const lines = world.record.filter((l) => l.n < before
+      const lines = world.record.filter((l) => l.n < before && (!clients.view || l.client_id === clients.view)
         && (!q.get('node') || l.node_id === q.get('node')) && (!q.get('client') || l.client_id === q.get('client'))
         && (!q.get('person') || l.person.toLowerCase().includes(q.get('person')!.toLowerCase())) && (!q.get('kind') || l.kind === q.get('kind')))
       return ok({ lines: lines.slice(0, limit), next: lines.length > limit ? lines[limit - 1]!.n : null })
@@ -96,7 +100,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     }
 
     const match = /^\/nodes\/([^/]+)(?:\/(refresh|runs)(?:\/([^/]+))?)?$/.exec(path)
-    const node = world.nodes.find((n) => n.id === decodeURIComponent(match?.[1] ?? ''))
+    const node = clients.nodes().find((n) => n.id === decodeURIComponent(match?.[1] ?? ''))
     if (!match || !node) return fail(404, 'not_found', 'There is no such thing.')
     const [, , part, runId] = match
     if (!part) return ok(node)
@@ -120,5 +124,5 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     return ok({ runs: found.slice(from, from + limit).map(short), next: found.length > from + limit ? String(from + limit) : null })
   }
 
-  return { handle, world, calls, bodies }
+  return { handle, world, calls, bodies, clients }
 }

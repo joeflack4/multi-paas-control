@@ -1,5 +1,8 @@
-import { Link, Navigate, Route, Routes } from 'react-router'
+import { Link, Route, Routes } from 'react-router'
 import { useSession } from './data/auth.ts'
+import { ClientPage } from './pages/Client.tsx'
+import { Clients } from './pages/Clients.tsx'
+import { Home } from './pages/Home.tsx'
 import { Charts } from './pages/node/Charts.tsx'
 import { NodePage } from './pages/node/Node.tsx'
 import { Overview } from './pages/node/Overview.tsx'
@@ -14,7 +17,7 @@ import { Frame } from './ui/Frame.tsx'
 /** Signed out, any address shows sign-in, and is there again afterwards. */
 function Signed() {
   const session = useSession()
-  if (session.data?.person) return <Frame person={session.data.person} demo={session.data.demo} />
+  if (session.data?.person) return <Frame person={session.data.person} demo={session.data.demo} view={session.data.call_view ?? null} />
   if (session.data) return <SignIn setup={session.data.setup} demo={session.data.demo} />
   return (
     <main className="signin">
@@ -30,7 +33,9 @@ export function App() {
     <Routes>
       <Route path="/setup" element={<Setup />} />
       <Route element={<Signed />}>
-        <Route path="/" element={<Navigate to="/nodes" replace />} />
+        <Route path="/" element={<Home />} />
+        <Route path="/clients" element={<Clients />} />
+        <Route path="/clients/:client" element={<ClientPage />} />
         <Route path="/nodes" element={<Nodes />} />
         <Route path="/nodes/:node" element={<NodePage />}>
           <Route index element={<Overview />} />
@@ -40,7 +45,7 @@ export function App() {
         </Route>
         <Route path="/nodes/:node/runs/:run" element={<RunPage />} />
         <Route path="/record" element={<RecordPage />} />
-        <Route path="*" element={<><h1>No such page</h1><p><Link to="/nodes">Go to the nodes</Link></p></>} />
+        <Route path="*" element={<><h1>No such page</h1><p><Link to="/">Go to the home page</Link></p></>} />
       </Route>
     </Routes>
   )

@@ -3,7 +3,7 @@ import { Failure } from './api.ts'
 
 // A session that ended shows the sign-in page, wherever it was noticed.
 function onError(error: Error) {
-  if (error instanceof Failure && error.status === 401) void queryClient.invalidateQueries({ queryKey: ['session'] })
+  if (error instanceof Failure && (error.status === 401 || error.code === 'call_view')) void queryClient.invalidateQueries({ queryKey: ['session'] })
 }
 
 export const queryClient: QueryClient = new QueryClient({

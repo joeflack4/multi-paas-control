@@ -5,6 +5,7 @@ import { sentence, whole } from '../../data/format.ts'
 import { useNode, useRefresh } from '../../data/nodes.ts'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { Badge, StateBadge } from '../../ui/Badge.tsx'
+import { CallControls } from '../../ui/Calls.tsx'
 import { Cost } from '../../ui/Cost.tsx'
 import { Time } from '../../ui/Time.tsx'
 import { ConnectionWords } from '../Nodes.tsx'
@@ -91,6 +92,7 @@ export function NodePage() {
               {node.data.label} · {node.data.environment} · {node.data.host}{node.data.region ? `, ${node.data.region}` : ''}
             </p>
           </div>
+          <CallControls clientId={node.data.client_id} clientName={node.data.client_name} nodeId={node.data.id} />
           <Top key={id} node={node.data} />
           <nav className="tabs" aria-label="Parts of this node">
             {TABS.map((tab) => <NavLink key={tab.to} to={tab.to} end={tab.end}>{tab.label}</NavLink>)}

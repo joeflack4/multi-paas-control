@@ -17,8 +17,8 @@ test('first passkey from the setup link, sign out, sign in again', async ({ page
   await page.getByLabel('Your name').fill('Sam Rivers')
   await expect(page).toHaveURL(/\/setup$/) // It doesn't stay in the address
   await page.getByRole('button', { name: 'Make a passkey' }).click()
-  await expect(page.getByRole('heading', { name: 'Nodes' })).toBeVisible()
-  await expect(page).toHaveURL(/\/nodes$/)
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
+  await expect(page).toHaveURL(/4330\/$/)
   expect(sent.filter((url) => new URL(url).search.includes('one-time'))).toEqual([])
   expect(mock.bodies['POST /auth/register/options']).toEqual({ token: 'one-time', name: 'Sam Rivers' })
   await expect(page.getByText('Made-up data')).toBeVisible()
@@ -26,7 +26,7 @@ test('first passkey from the setup link, sign out, sign in again', async ({ page
 
   await page.getByRole('button', { name: 'Sign out' }).click()
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
-  await expect(page.getByRole('heading', { name: 'Nodes' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
 })
 
 test('a passkey that fails is said in words', async ({ page }) => {

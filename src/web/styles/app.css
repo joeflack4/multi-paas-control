@@ -267,3 +267,25 @@ summary { cursor: pointer; }
 .tablebox table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .tablebox th, .tablebox td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
 @media (max-width: 800px) { .list.runs.failures tr { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* Clients, calls and the call view */
+.cards { list-style: none; margin: 8px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 8px; align-items: start; }
+.cards > li { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; overflow-wrap: anywhere; }
+.cards .facts { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.cards .row { display: flex; flex-wrap: wrap; gap: 8px; }
+.cards .done { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.cards summary { cursor: pointer; margin-top: 4px; }
+.typed { white-space: pre-wrap; overflow-wrap: anywhere; }
+.viewbar, .callbar { border: 2px solid var(--info); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
+.viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; background: var(--info-bg); border-style: dashed; }
+.callbar { background: var(--surface); }
+.callbar .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.callbar .field { margin-top: 6px; }
+button.switch { display: inline-flex; align-items: center; gap: 8px; }
+.switch .knob { width: 28px; height: 16px; border-radius: 8px; border: 1px solid var(--control-line); position: relative; flex: none; }
+.switch .knob::after { content: ''; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--control-line); }
+.switch[aria-checked='true'] .knob { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked='true'] .knob::after { left: 14px; background: var(--on-accent); }
+.tick { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
+.tick input { margin-top: 3px; }
+.field select { width: 100%; }
