@@ -13,6 +13,7 @@
     "contract": "node scripts/make_contract.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "e2e": "playwright test",
     "build": "vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/main.js",
     "start": "node dist/server/main.js"
   },
