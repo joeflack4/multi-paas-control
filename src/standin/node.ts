@@ -9,7 +9,7 @@ import type { Claims } from './pass.ts'
 export interface Answer { status: number; body: unknown }
 export const ok = (body: unknown): Answer => ({ status: 200, body })
 const STATUS = {
-  wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, not_found: 404, unsupported: 404,
+  wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, decisions_off: 403, not_found: 404, unsupported: 404,
   changed: 409, maybe_done: 409, wrong_state: 409, paused: 409, paused_by_client: 403,
   looser: 422, above_ceiling: 422, invalid: 422, too_many: 429, node_fault: 503,
 } as const
@@ -175,14 +175,16 @@ function status(node: Node, now: number): Status {
       { name: 'agents', kind: 'multipaas', health: d.broken ? 'unhealthy' : 'healthy', detail: d.broken ? 'The model provider does not answer' : null },
       { name: 'database', kind: 'postgres', health: 'healthy', detail: null },
     ],
-    connection: { mode: d.connection.mode, text: d.connection.text, since: isoOrNull(d.connection.since), by: d.connection.by },
+    connection: { mode: d.connection.mode, text: d.connection.text, decisions: d.connection.decisions, since: isoOrNull(d.connection.since), by: d.connection.by },
     can: d.can,
     pauses: d.pauses.map(({ person: _, ...p }) => ({ ...p, since: iso(p.since) })),
     counts: {
       running: d.runs.filter((run) => run.status === 'running').length, waiting: waiting.length,
       runs_24h: day.length, failed_24h: day.filter((run) => run.status === 'failed').length,
       oldest_waiting_at: waiting.length ? iso(Math.min(...waiting.map((run) => run.approval!.since))) : null,
+      last_run_at: d.runs.length ? iso(Math.max(...d.runs.map((run) => run.created))) : null,
     },
+    ...(d.refused ? { app_refused_24h: d.refused } : {}),
     today: { usd: used(node, 'usd_per_day', now)!, usd_limit: d.limits.usd_per_day.value },
     model: d.model,
   }
@@ -191,6 +193,7 @@ function status(node: Node, now: number): Status {
 const Time = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value))
 const RunsQuery = z.strictObject({
   status: RunStatus.optional(), agent: z.string().optional(), org: z.string().optional(), reason_code: z.string().optional(),
+  user: z.string().optional(), request_id: z.string().optional(),
   since: Time.optional(), until: Time.optional(), limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().max(300).optional(),
 })
 
@@ -205,7 +208,7 @@ function runs(node: Node, query: URLSearchParams): Answer {
   }
   const found = node.data.runs.filter((run) =>
     (!q.status || run.status === q.status) && (!q.agent || run.agent === q.agent) && (!q.org || run.org_id === q.org) &&
-    (!q.reason_code || run.reason_code === q.reason_code) && (q.since === undefined || run.created >= q.since) &&
+    (!q.reason_code || run.reason_code === q.reason_code) && (!q.user || run.user_id === q.user) && (!q.request_id || run.request_id === q.request_id) && (q.since === undefined || run.created >= q.since) &&
     (q.until === undefined || run.created < q.until) && (!after || newestFirst(run, after) > 0))
   const page = found.slice(0, q.limit)
   const last = page.at(-1)
@@ -335,6 +338,7 @@ export const ROUTES: Route[] = [
   }),
 
   change('POST', 'runs/([^/]+)/decision', 'decide', Bodies.decide, (node, { params, claims, now }, body) => {
+    if (!node.data.connection.decisions) return fail('decisions_off', 'The client does not allow deciding for them')
     const run = byId(node, params[0]!)
     if (!run) return notFound()
     if (run.status !== 'waiting_for_approval') return wrongState('The run does not wait for a decision')

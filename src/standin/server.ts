@@ -54,7 +54,7 @@ function keyFile(path: string): () => Keys {
 interface Running { node: Node; down: 'drop' | '503' | null; slow: number; lastAnswer: number; awake: Promise<unknown> | null }
 
 const Helpers = {
-  connection: z.strictObject({ mode: ConnectionMode, text: z.boolean().optional() }),
+  connection: z.strictObject({ mode: ConnectionMode, text: z.boolean().optional(), decisions: z.boolean().optional() }),
   down: z.strictObject({ mode: z.enum(['drop', '503']).nullable() }),
   slow: z.strictObject({ ms: z.number().int().min(0).max(120_000) }),
   reset: z.strictObject({}),
@@ -100,7 +100,7 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
       const { data } = Helpers.connection.safeParse(given)
       if (!data) return bad
       const before = node.data.connection.mode
-      node.data.connection = { mode: data.mode, text: data.text ?? node.data.connection.text, since: at, by: 'user_201' }
+      node.data.connection = { mode: data.mode, text: data.text ?? node.data.connection.text, decisions: data.decisions ?? node.data.connection.decisions, since: at, by: 'user_201' }
       record(node, at, 'connection', { by: 'user_201', via: 'client' }, 'Changed the connection', { before, after: data.mode })
       if (data.mode !== 'off') emit(node, 'connection_changed', at, { mode: data.mode })
       else if (before !== 'off') {
