@@ -309,3 +309,18 @@ button.switch { display: inline-flex; align-items: center; gap: 8px; }
 .tick { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; }
 .tick input { margin-top: 3px; }
 .field select { width: 100%; }
+
+/* Agents, limits, and a run's text */
+.agent { margin: 14px 0 22px; }
+.agent h2 { margin: 0; }
+.list.tools td.act button { margin: 0 0 4px 6px; }
+@media (max-width: 800px) {
+  .list.runs.tools tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .list.runs.tools td.act { grid-column: 1 / -1; text-align: left; }
+  .list.tools td.act button { margin: 0 6px 4px 0; }
+  .tools .badge { white-space: normal; }
+}
+blockquote { margin: 6px 0; padding: 6px 12px; border-left: 3px solid var(--control-line); }
+.userstext { margin: 8px 0; border: 1px dashed var(--warn); border-radius: var(--radius); background: var(--warn-bg); padding: 6px 10px; min-width: 0; }
+.userstext figcaption { font-weight: 600; font-size: 12.5px; }
+.userstext pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; max-height: 320px; overflow-y: auto; }

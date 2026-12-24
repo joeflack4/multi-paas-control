@@ -1,5 +1,6 @@
 // A small stand-in for Control's own server, as src/shared/api.ts describes it.
 import type { ActionPreview, ActionRequest, ActionResult, RunLine } from '../src/shared/api.ts'
+import { actMock } from './act-mock.ts'
 import { callAnswer } from './call-mock.ts'
 import { intakeMock } from './intake-fixtures.ts'
 import { makeWorld, owner, type World } from './fixtures.ts'
@@ -24,6 +25,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
   let changed = options.confirm === 'changed_once'
   let again = options.confirm === 'passkey_needed_once'
   const clients = mockClients(world)
+  const acts = actMock(world)
 
   const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo, call_view: world.person ? clients.callView() : null })
   const short = (run: RunLine & { steps?: unknown }): RunLine => {
@@ -51,7 +53,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     const taken = intake(key, body, options)
     if (taken) return taken
 
-    const theirs = clients.handle(key, body)
+    const theirs = clients.handle(key, body) ?? acts.handle(key)
     if (theirs) return theirs
     if (key === 'GET /nodes') return ok({ nodes: clients.nodes() })
     const call = callAnswer({ ...world, nodes: clients.nodes() }, key, q)
@@ -68,7 +70,11 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
 
     if (key === 'POST /actions/preview') {
       const action = body.action as ActionRequest
-      if (action.type !== 'run.stop') return fail(400, 'invalid', 'The mock only stops runs.')
+      if (action.type !== 'run.stop') {
+        const id = `action_${++previews}`
+        actions.set(id, action)
+        return acts.preview(action, id, !!options.passkey)
+      }
       const run = world.runs[action.node_id]?.find((r) => r.id === action.run_id)
       if (!run) return fail(404, 'not_found', 'There is no such run.')
       const id = `action_${++previews}`
@@ -85,13 +91,17 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     const confirm = /^POST \/actions\/([^/]+)\/confirm$/.exec(key)
     if (confirm) {
       const action = actions.get(confirm[1]!)
-      if (!action || action.type !== 'run.stop') return fail(404, 'not_found', 'There is no such action.')
+      if (!action) return fail(404, 'not_found', 'There is no such action.')
       if (changed) { changed = false; return fail(409, 'changed', 'The node changed since the preview.') }
       if (again) { again = false; return fail(403, 'passkey_needed', 'You made 5 changes in the last 10 minutes, so each further one needs your passkey.') }
       if (options.confirm === 'expired') return fail(409, 'expired', 'This preview expired.')
       actions.delete(confirm[1]!)
       const state: ActionResult['state'] = options.confirm === 'unsure' ? 'unsure' : options.confirm === 'refused' ? 'refused' : 'done'
       const node = world.nodes.find((n) => n.id === action.node_id)!
+      if (action.type !== 'run.stop') {
+        if (state === 'done') acts.apply(action, world.person.name)
+        return ok({ id: confirm[1]!, state, message: 'The node confirmed it.', result: null } satisfies ActionResult)
+      }
       if (state === 'done') {
         const run = world.runs[action.node_id]!.find((r) => r.id === action.run_id)!
         Object.assign(run, { status: 'stopped', reason_code: 'stopped_by_person', waiting_for: null, approval: null, ended_at: new Date().toISOString() })

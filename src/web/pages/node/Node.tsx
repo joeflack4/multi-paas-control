@@ -17,23 +17,28 @@ const TABS = [
   { to: '.', label: 'Overview', end: true },
   { to: 'runs', label: 'Runs', end: false },
   { to: 'charts', label: 'Charts', end: false },
+  { to: 'agents', label: 'Agents and tools', end: false },
+  { to: 'limits', label: 'Limits and cost', end: false },
   { to: 'record', label: 'Record', end: false },
 ]
 
 export const useNodeContext = () => useOutletContext<NodeLine>()
 
+/** Once when a page about a node is opened, if its answer is older than a minute. The old answer stays meanwhile. */
+export function useFreshNode(node: NodeLine | undefined, check: () => void) {
+  const asked = useRef<string | null>(null)
+  useEffect(() => {
+    if (!node || asked.current === node.id) return
+    asked.current = node.id
+    const last = Math.max(Date.parse(node.seen_at ?? '') || 0, Date.parse(node.tried_at ?? '') || 0)
+    if (Date.now() - last > 60_000) check()
+  }, [node?.id])
+}
+
 function Top({ node }: { node: NodeLine }) {
   const refresh = useRefresh(node.id)
   const status = node.state === 'switched_off' ? null : node.status
-  const asked = useRef<string | null>(null)
-
-  // Once when opened, if the answer is older than a minute. The old answer stays meanwhile.
-  useEffect(() => {
-    if (asked.current === node.id) return
-    asked.current = node.id
-    const last = Math.max(Date.parse(node.seen_at ?? '') || 0, Date.parse(node.tried_at ?? '') || 0)
-    if (Date.now() - last > 60_000) refresh.check()
-  }, [node.id])
+  useFreshNode(node, refresh.check)
 
   return (
     <section className="top" aria-label="State of the node">

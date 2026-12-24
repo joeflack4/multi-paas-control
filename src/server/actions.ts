@@ -56,13 +56,16 @@ async function planRun(look: Look, action: Of<'run.stop' | 'run.decide' | 'run.r
     if (run.approval.id !== action.approval_id) throw problem('changed')
     if (paused) throw problem('paused')
     const { tool, evidence } = run.approval
-    const failed = evidence.filter((e) => !e.ok).length
+    const against = evidence.filter((e) => !e.ok).length
+    const facts = evidence.length ? `Facts that support it: ${evidence.length - against}. Facts that don't: ${against}` : 'The node gave no facts about it'
+    const what = `${run.approval.title} (${tool})`
     return action.approve
       ? {
-          title: 'Approve this step', before, after: STATUS_WORDS.running, risky: true, effects: [`${run.agent} uses ${tool}, and then goes on`, 'The client\'s record says that you approved it'],
-          warnings: ['This can change something at the client, and can\'t be taken back from here', ...(failed ? [`${failed} of ${evidence.length} checks failed for this step`] : [])],
+          title: 'Approve this step', before, after: STATUS_WORDS.running, risky: true,
+          effects: [`${what}: ${run.agent} does it now, and then goes on`, facts, 'The client\'s record says that you approved it'],
+          warnings: ['This can change something at the client, and can\'t be taken back from here', ...(against ? [`${against} of ${evidence.length} facts don't support this step`] : [])],
         }
-      : { title: 'Refuse this step', before, after: STATUS_WORDS.running, risky: false, effects: [`${run.agent} may not use ${tool} now, and goes on without it`] }
+      : { title: 'Refuse this step', before, after: STATUS_WORDS.running, risky: false, effects: [`${what}: ${run.agent} may not do it now, and goes on without it`, facts] }
   }
   if (paused && (run.status === 'failed' || run.status === 'stopped')) throw problem('paused')
   if (!run.retry.ok) throw notNow('The node says that this run can\'t be tried again')
@@ -127,12 +130,65 @@ async function planTool(look: Look, { agent, tool, mode }: Of<'tool.set'>): Prom
   if (LOOSE[next] > LOOSE[found.file_mode]) throw problem('looser')
   if (next === found.mode) throw same()
   const loosens = LOOSE[next] > LOOSE[found.mode]
-  const effects = { on: `${agent} may use ${found.name} without asking`, ask: `${agent} asks a person before each use of ${found.name}`, off: `${agent} can't use ${found.name} at all` }
+  const effects = {
+    on: [`${agent} may use ${found.name} without asking`],
+    ask: [`${agent} asks a person before each use of ${found.name}`, 'Until somebody at the client approves it in their node\'s dashboard, the run waits and the user gets no answer'],
+    off: [`${agent} can't use ${found.name} at all`, 'A request that needs it can\'t be done by the agent'],
+  }
   return {
     title: loosens ? `Loosen ${found.name}` : `Make ${found.name} stricter`, before: MODE_WORDS[found.mode], after: MODE_WORDS[next], risky: loosens, loosens, expected: found.mode,
-    effects: [effects[next], ...(mode === null ? ['The agent\'s file decides again'] : [])],
+    effects: [...effects[next], ...(mode === null ? ['The agent\'s file decides again'] : [])],
     warnings: loosens && found.changes ? ['This tool can change something at the client'] : [],
   }
+}
+
+/**
+ * What each company spent today (UTC, as at the node), from the node's runs. `more`: there are more runs than were read,
+ * so there may be more companies than this, and each may have spent more.
+ */
+async function companiesToday(look: Look) {
+  const spent = new Map<string, number>()
+  const since = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
+  let cursor: string | null = null
+  for (let page = 0; page < 10; page++) {
+    const found: z.output<typeof Runs> = await look.get(`/runs?${new URLSearchParams({ since, limit: '100', ...(cursor ? { cursor } : {}) })}`, Runs)
+    for (const run of found.runs) spent.set(run.org_id, (spent.get(run.org_id) ?? 0) + run.cost_usd)
+    cursor = found.next
+    if (!cursor) break
+  }
+  return { spent: [...spent.values()].map((n) => Math.round(n * 1e6) / 1e6), more: cursor !== null }
+}
+
+/** What the new value means now, from what is used already. */
+async function limitNow(look: Look, found: z.output<typeof Limits>['limits'][number], next: number, show: (n: number) => string): Promise<{ effects: string[]; warnings: string[] }> {
+  const { name, value, used } = found
+  const raise = next > value
+  if (name === 'usd_per_run' || name === 'model_calls_per_run') {
+    return { effects: [raise ? 'A run may go further before this limit ends it' : 'A run that needs more than this ends as failed'], warnings: [] }
+  }
+  if (name === 'usd_per_day_per_company') {
+    if (!look.status.can.includes('runs')) return { effects: [], warnings: [] }
+    const { spent, more } = await companiesToday(look)
+    const many = (n: number) => `${more ? 'At least ' : ''}${n} ${n === 1 ? 'company' : 'companies'}`
+    const over = spent.filter((n) => n >= next).length
+    const freed = spent.filter((n) => n >= value && n < next).length
+    return {
+      effects: [
+        ...(freed ? [`${many(freed)} stopped by this limit can start runs again at once`] : []),
+        over ? `${many(over)} ${over === 1 ? 'is' : 'are'} over this already today, so their new runs are refused until tomorrow (UTC)`
+          : more ? 'Too many runs today to say whether any company is over this' : 'No company is over this today',
+      ],
+      warnings: !raise && over ? ['Some of the client\'s users are stopped right away'] : [],
+    }
+  }
+  if (used === null) return { effects: [], warnings: [] }
+  const until = name === 'runs_per_minute' ? 'until fewer have started in the last minute' : 'until tomorrow (UTC)'
+  const sofar = name === 'runs_per_minute' ? `${used} runs started in the last minute` : `${show(used)} is used already`
+  if (used >= next) {
+    return raise ? { effects: [`Still reached: ${sofar}, so new runs stay refused ${until}`], warnings: [] }
+      : { effects: [], warnings: [`${sofar}, so runs will be refused right away, ${until}`] }
+  }
+  return { effects: [used >= value ? 'The limit is reached now. New runs start again at once' : `${sofar}, so nothing is stopped by this now`], warnings: [] }
 }
 
 async function planLimit(look: Look, { limit, value }: Of<'limit.set'>): Promise<Plan> {
@@ -140,18 +196,17 @@ async function planLimit(look: Look, { limit, value }: Of<'limit.set'>): Promise
   const found = name && (await look.get('/limits', Limits)).limits.find((l) => l.name === name)
   if (!found) throw no('not_found', 'There is no such limit', 404)
   const next = value ?? found.file_value
+  if ((found.name === 'model_calls_per_run' || found.name === 'runs_per_minute') && !Number.isInteger(next)) throw no('invalid', 'This limit needs a whole number', 422)
   if (next > found.ceiling) throw problem('above_ceiling')
   if (next === found.value) throw same()
   const loosens = next > found.value
   const words = LIMIT_WORDS[found.name]
   const show = (n: number) => (found.name.startsWith('usd') ? `$${n}` : String(n))
+  const now = await limitNow(look, found, next, show)
   return {
     title: `${loosens ? 'Raise' : 'Lower'} the limit: ${words}`, before: show(found.value), after: show(next), risky: loosens, loosens, expected: found.value,
-    effects: [`The limit for ${words} is ${show(next)} from now on`, ...(value === null ? ['It\'s again the value that the node was deployed with'] : [])],
-    warnings: [
-      ...(loosens && found.name.startsWith('usd') ? ['The client can spend more'] : []),
-      ...(!loosens && found.used !== null && found.used >= next ? [`${show(found.used)} is used already, so runs will be refused right away`] : []),
-    ],
+    effects: [`The limit for ${words} is ${show(next)} from now on`, ...now.effects, ...(value === null ? ['It\'s again the value that the node was deployed with'] : [])],
+    warnings: [...(loosens && found.name.startsWith('usd') ? ['The client can spend more'] : []), ...now.warnings],
   }
 }
 
@@ -342,7 +397,9 @@ export function actionRoutes(ask: NodeClient) {
       if (answer.ok) return { id: row.id, state: 'done', message: 'The node confirmed it.', result: plain(answer.value.result) }
       if (state === 'unsure') return { id: row.id, state, message: 'The node gave no clear answer.', result: null }
       if (answer.code === 'changed' || state === 'failed') throw problem(answer.code)
-      return { id: row.id, state: 'refused', message: `${problemWords(answer.code)}.`, result: null }
+      // A node also says this for a tool that the client's people set themselves
+      const words = row.request.type === 'tool.set' && answer.code === 'paused_by_client' ? 'The client set this tool, so only the client can loosen it' : problemWords(answer.code)
+      return { id: row.id, state: 'refused', message: `${words}.`, result: null }
     }),
   ]
 }

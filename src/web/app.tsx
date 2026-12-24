@@ -3,7 +3,9 @@ import { useSession } from './data/auth.ts'
 import { ClientPage } from './pages/Client.tsx'
 import { Clients } from './pages/Clients.tsx'
 import { Home } from './pages/Home.tsx'
+import { Agents } from './pages/node/Agents.tsx'
 import { Charts } from './pages/node/Charts.tsx'
+import { Limits } from './pages/node/Limits.tsx'
 import { NodePage } from './pages/node/Node.tsx'
 import { Overview } from './pages/node/Overview.tsx'
 import { Runs } from './pages/node/Runs.tsx'
@@ -45,6 +47,8 @@ export function App() {
           <Route index element={<Overview />} />
           <Route path="runs" element={<Runs />} />
           <Route path="charts" element={<Charts />} />
+          <Route path="agents" element={<Agents />} />
+          <Route path="limits" element={<Limits />} />
           <Route path="record" element={<NodeRecord />} />
         </Route>
         <Route path="/nodes/:node/runs/:run" element={<RunPage />} />
