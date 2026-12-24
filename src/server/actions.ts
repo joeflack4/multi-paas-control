@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ActionRequest, LocalAction, type ActionPreview, type ActionResult, type AnyAction, type Person } from '../shared/api.ts'
-import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, type Status } from '../shared/node-protocol.ts'
+import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, View, type Status } from '../shared/node-protocol.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
 import { doLocal, isLocal, planLocal, type LocalShown } from './local-actions.ts'
@@ -18,12 +18,13 @@ interface Plan {
   title: string; effects: string[]; before?: string; after?: string; warnings?: string[]
   risky: boolean
   loosens?: boolean // Allows an agent more than it may now
-  expected?: string | number // What it was based on. The node refuses if it's no longer so
+  expected?: string | number | Record<string, boolean> // What it was based on. The node refuses if it's no longer so
+  what?: string // For the record, instead of the title
 }
 type Of<T extends ActionRequest['type']> = Extract<ActionRequest, { type: T }>
 
 const NEEDS: Record<ActionRequest['type'], string> = {
-  'run.stop': 'stop', 'run.decide': 'decide', 'run.retry': 'retry', 'agent.pause': 'pause', 'agent.resume': 'pause', 'tool.set': 'tools', 'limit.set': 'set_limits',
+  'run.stop': 'stop', 'run.decide': 'decide', 'run.retry': 'retry', 'agent.pause': 'pause', 'agent.resume': 'pause', 'tool.set': 'tools', 'limit.set': 'set_limits', 'view.set': 'view',
 }
 const STATUS_WORDS = { running: 'Working', waiting_for_approval: 'Waiting for approval', done: 'Done', failed: 'Failed', stopped: 'Stopped' }
 const MODE_WORDS = { on: 'On', ask: 'Asks a person first', off: 'Off' }
@@ -210,6 +211,29 @@ async function planLimit(look: Look, { limit, value }: Of<'limit.set'>): Promise
   }
 }
 
+const SHOWN_WORDS = { true: 'shown', false: 'hidden' }
+
+async function planView(look: Look, { parts }: Of<'view.set'>): Promise<Plan> {
+  const view = await look.get('/view', View)
+  const asked = Object.entries(parts)
+  if (asked.some(([id]) => !view.parts.some((p) => p.id === id))) throw no('invalid', 'The node has no such part', 422)
+  const changes = view.parts.flatMap((part) => {
+    const value = Object.hasOwn(parts, part.id) ? parts[part.id] : undefined
+    if (value === undefined) return []
+    const shown = value ?? part.file_shown
+    return shown === part.shown ? [] : [{ ...part, next: shown, file: value === null }]
+  })
+  if (!changes.length) throw same()
+  const listed = (shown: boolean) => changes.filter((c) => c.next === shown).map((c) => c.name).join(', ')
+  return {
+    title: 'Change what the client sees', risky: true,
+    expected: Object.fromEntries(changes.map((c) => [c.id, c.shown])),
+    effects: changes.map((c) => `${c.name}: ${SHOWN_WORDS[`${c.shown}`]} → ${SHOWN_WORDS[`${c.next}`]} to the client${c.file ? ', as the file says' : ''}`),
+    warnings: changes.some((c) => c.next) ? ['The client’s people see what is shown as soon as the node has it'] : [],
+    what: ['Change what the client sees', ...[true, false].flatMap((shown) => listed(shown) ? [`${shown ? 'Shown' : 'Hidden'}: ${listed(shown)}`] : [])].join('. ').slice(0, 500),
+  }
+}
+
 async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, action: ActionRequest): Promise<Plan> {
   const answer = await readStatus(db, ask, node, person)
   if (!answer.ok) throw problem(answer.code)
@@ -224,6 +248,7 @@ async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, acti
     case 'agent.pause': case 'agent.resume': return planPause(look, action)
     case 'tool.set': return planTool(look, action)
     case 'limit.set': return planLimit(look, action)
+    case 'view.set': return planView(look, action)
   }
 }
 
@@ -242,6 +267,11 @@ function toNode(action: ActionRequest, action_id: string, expected: unknown): { 
     case 'agent.resume': return { method: 'POST', path: '/control/v1/resume', body: Bodies.pause.parse({ action_id, agent: action.agent }) }
     case 'tool.set': return { method: 'PUT', path: `/control/v1/agents/${part(action.agent)}/tools/${part(action.tool)}`, body: Bodies.tool.parse({ action_id, mode: action.mode, expected }) }
     case 'limit.set': return { method: 'PUT', path: `/control/v1/limits/${part(action.limit)}`, body: Bodies.limit.parse({ action_id, value: action.value, expected }) }
+    // Only the parts that really change, which are the ones in `expected`
+    case 'view.set': {
+      const parts = Object.fromEntries(Object.keys(expected as object).map((id) => [id, action.parts[id]]))
+      return { method: 'PUT', path: '/control/v1/view', body: Bodies.view.parse({ action_id, parts, expected }) }
+    }
   }
 }
 
@@ -252,6 +282,7 @@ function about(action: AnyAction, shown: Plan | LocalShown) {
   switch (action.type) {
     case 'run.stop': case 'run.decide': case 'run.retry': return `${shown.title}: ${action.run_id}${change}`
     case 'tool.set': return `${shown.title} for ${action.agent}${change}`
+    case 'view.set': return (shown as Plan).what!
     default: return `${shown.title}${change}`
   }
 }
@@ -262,7 +293,7 @@ function plain(result: Record<string, unknown>) {
 }
 
 interface ActionRow {
-  id: string; person_id: string; node_id: string | null; request: AnyAction; shown: Plan | LocalShown; expected: string | number | null
+  id: string; person_id: string; node_id: string | null; request: AnyAction; shown: Plan | LocalShown; expected: Plan['expected'] | null
   risky: boolean; loosens: boolean; state: string; expired: boolean
 }
 /** For a second confirm: how the first one ended. Not an error, as something may have been done. */

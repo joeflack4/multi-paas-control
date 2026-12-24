@@ -10,6 +10,7 @@ import { CallControls } from '../ui/Calls.tsx'
 import { FormDialog, type Field, type Values } from '../ui/FormDialog.tsx'
 import { ClientPayments } from '../ui/Payment.tsx'
 import { Time, useNow } from '../ui/Time.tsx'
+import { ViewParts } from './node/ViewSection.tsx'
 
 const STATES: Record<ClientState, [Tone, Icon]> = { trial: ['info', 'dot'], active: ['good', 'check'], paused: ['warn', 'pause'], ended: ['off', 'cross'] }
 export function ClientBadge({ state }: { state: ClientState }) {
@@ -65,6 +66,17 @@ function Allowed({ nodes }: { nodes: NodeLine[] }) {
         )
       })}
     </ul>
+  )
+}
+
+/** Reading it wakes a node, so it's asked for with a button. */
+function Sees({ node, named }: { node: NodeLine; named: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div aria-label={`What the client sees: ${node.label}`} role="group">
+      {named ? <h3>{node.label}</h3> : null}
+      {open ? <ViewParts node={node} /> : <p><button type="button" onClick={() => setOpen(true)}>Show what they see{named ? `: ${node.label}` : ''}</button></p>}
+    </div>
   )
 }
 
@@ -135,6 +147,11 @@ function Body({ data }: { data: ClientDetail }) {
       <section>
         <h2>What they allowed</h2>
         <Allowed nodes={nodes} />
+      </section>
+
+      <section aria-label="What the client sees">
+        <h2>What the client sees</h2>
+        {nodes.length ? nodes.map((node) => <Sees key={node.id} node={node} named={nodes.length > 1} />) : <p className="empty">No node yet.</p>}
       </section>
 
       <section>

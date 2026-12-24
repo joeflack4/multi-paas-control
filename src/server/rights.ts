@@ -17,7 +17,7 @@ export function mayDo(type: AnyAction['type'], loosens: boolean, person: Person)
     case 'run.stop': case 'agent.pause': return atLeast(person, 'helper')
     case 'tool.set': return atLeast(person, loosens ? 'owner' : 'helper')
     case 'run.decide': return atLeast(person, 'helper') && person.may_decide
-    case 'run.retry': case 'agent.resume': case 'limit.set': return atLeast(person, 'owner')
+    case 'run.retry': case 'agent.resume': case 'limit.set': case 'view.set': return atLeast(person, 'owner')
     case 'node.create': case 'event_key.add': case 'event_key.retire': case 'site_key.add': case 'site_key.retire': return atLeast(person, 'owner')
     default: return false
   }
@@ -28,7 +28,7 @@ export interface Recent { changes: number; nodes: number }
 
 /** Why this change needs a passkey use of its own, or null. `risky` is what the preview found. */
 export function passkeyWhy(action: AnyAction, risky: boolean, recent: Recent): string | null {
-  const wholeNode = action.type === 'limit.set' || ((action.type === 'agent.pause' || action.type === 'agent.resume') && action.agent === null)
+  const wholeNode = action.type === 'limit.set' || action.type === 'view.set' || ((action.type === 'agent.pause' || action.type === 'agent.resume') && action.agent === null)
   if (wholeNode) return 'This touches the whole node, so it needs your passkey'
   if (risky || action.type === 'agent.resume') return 'This is a risky action, so it needs your passkey'
   if (recent.changes >= 5) return `You made ${recent.changes} changes in the last 10 minutes, so each further one needs your passkey`

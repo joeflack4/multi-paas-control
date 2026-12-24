@@ -9,12 +9,14 @@ import { LIMITS } from '../../data/limits.ts'
 import { blocked } from '../../data/may.ts'
 import { useOverview } from '../../data/call.ts'
 import { can } from '../../data/nodes.ts'
+import { limitHidden, Mark, useHidden } from '../../data/view.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { OutcomeBadge } from '../../ui/Badge.tsx'
 import { ClientTime, Time, useNow } from '../../ui/Time.tsx'
 import { ClientSummary, FindFault } from './CallTools.tsx'
 import { useNodeContext } from './Node.tsx'
 import { NoRuns } from './Runs.tsx'
+import { ViewSection } from './ViewSection.tsx'
 
 const WHY: Record<string, string> = {
   unreachable: 'The node didn’t answer.', switched_off: 'The client switched this node off.', unsupported: 'This node’s version can’t tell.',
@@ -135,6 +137,7 @@ export function Overview() {
   const node = useNodeContext()
   const overview = useOverview(node.id)
   const data = overview.data
+  const hidden = useHidden(node)
   const off = node.state === 'switched_off'
   const gone = node.state === 'unreachable'
   return (
@@ -209,12 +212,14 @@ export function Overview() {
               return [label, <>
                 {l.used === null ? `At most ${format(l.value)}` : `${format(l.used)} of ${format(l.value)}`}
                 {share >= 0.8 ? <span className="sub problem">{share >= 1 ? 'This limit is reached' : 'Close to this limit'}</span> : null}
+                <Mark show={limitHidden(hidden, l.name)} />
               </>]
             })} />
           )}
         </Section>
       )}
       <CanDo node={node} />
+      <ViewSection key={`view-${node.id}`} node={node} />
       <ClientSummary key={`summary-${node.id}`} node={node} />
     </>
   )

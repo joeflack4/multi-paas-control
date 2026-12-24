@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router'
 import type { NodeLine, Run, RunText } from '../../shared/api.ts'
 import { chars, duration, reason, sentence, usd, whole } from '../data/format.ts'
 import { useNode, useRefresh } from '../data/nodes.ts'
+import { Mark, useHidden } from '../data/view.tsx'
 import { useRun } from '../data/runs.ts'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, RunBadge } from '../ui/Badge.tsx'
@@ -50,6 +51,7 @@ function Step({ step, words }: { step: Run['steps'][number]; words: RunText['ste
 
 function Body({ node, run }: { node: NodeLine; run: Run }) {
   const restricted = Object.entries(run.tools)
+  const hidden = useHidden(node)
   const [text, setText] = useState<RunText | null>(null) // Only here, so that leaving the page forgets it
   const facts = run.approval?.evidence ?? []
   const yes = facts.filter((e) => e.ok).length
@@ -90,8 +92,8 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         ['Started', <><Time at={run.created_at} /><ClientTime at={run.created_at} zone={node.time_zone} /></>],
         ['Ended', run.ended_at ? <Time at={run.ended_at} /> : 'Not yet'],
         ['Took', run.ended_at ? duration(Date.parse(run.ended_at) - Date.parse(run.created_at)) : '—'],
-        ['Cost', usd(run.cost_usd)],
-        ['Tokens', `${whole(run.tokens_in)} in, ${whole(run.tokens_out)} out`],
+        ['Cost', <>{usd(run.cost_usd)} <Mark show={hidden('cost_run')} /></>],
+        ['Tokens', <>{whole(run.tokens_in)} in, {whole(run.tokens_out)} out <Mark show={hidden('tokens')} /></>],
         ['Model calls', run.model_calls],
         ['Outcome', run.outcome ? sentence(run.outcome) : '—'],
         ['Confirmed', run.confirmed === null ? '—' : run.confirmed ? 'Yes' : 'No'],
@@ -101,6 +103,9 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         ['Request id', <code>{run.request_id}</code>],
       ]} />
       <h2>Step by step</h2>
+      {hidden('cost_run') || hidden('tokens') ? (
+        <p>{[hidden('cost_run') ? 'Cost' : null, hidden('tokens') ? (hidden('cost_run') ? 'tokens' : 'Tokens') : null].filter(Boolean).join(' and ')} of each step: <Mark show /></p>
+      ) : null}
       {run.steps.length ? <ol className="steps">{run.steps.map((step) => <Step key={step.n} step={step} words={text?.steps.find((s) => s.n === step.n)} />)}</ol> : <p className="empty">No steps yet.</p>}
     </>
   )

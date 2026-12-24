@@ -4,7 +4,7 @@ test('the overview answers a call from top to bottom', async ({ page }) => {
   await serve(page)
   await page.goto('/nodes/pine-dental-main')
   const headings = page.locator('main h2')
-  await expect(headings).toHaveText(['Does the client’s app reach it?', 'What changed?', 'Failures, last 24 hours', 'What is unusual', 'Which run does the client mean?', 'Waiting for a person', 'Limits and cost', 'What can I do now?', 'What to tell them'])
+  await expect(headings).toHaveText(['Does the client’s app reach it?', 'What changed?', 'Failures, last 24 hours', 'What is unusual', 'Which run does the client mean?', 'Waiting for a person', 'Limits and cost', 'What can I do now?', 'What the client sees', 'What to tell them'])
   await expect(page.getByRole('region', { name: 'What changed?' })).toContainText('1.8.2 → 1.9.0')
   await expect(page.getByRole('table', { name: 'Failures by reason' })).toContainText('Model unreachable')
   await page.getByRole('table', { name: 'Failures by reason' }).getByRole('link', { name: 'Model unreachable' }).click()

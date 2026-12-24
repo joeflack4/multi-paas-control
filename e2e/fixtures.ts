@@ -15,7 +15,7 @@ export interface World {
 
 const hex = (seed: string) => createHash('sha256').update(seed).digest('hex').slice(0, 32)
 
-export const ALL = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events']
+export const ALL = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events', 'view']
 
 export function makeWorld(now = Date.now()): World {
   const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString()

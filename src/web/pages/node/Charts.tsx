@@ -3,6 +3,7 @@ import type { Metrics } from '../../../shared/api.ts'
 import { useMetrics, type Range } from '../../data/call.ts'
 import { usd, whole } from '../../data/format.ts'
 import { can } from '../../data/nodes.ts'
+import { Mark, useHidden } from '../../data/view.tsx'
 import { ErrorBox, Skeleton } from '../../ui/basics.tsx'
 import { Chart } from '../../ui/Chart.tsx'
 import { useNodeContext } from './Node.tsx'
@@ -35,6 +36,7 @@ export function Charts() {
   const [params, setParams] = useSearchParams()
   const range = RANGES.find(([value]) => value === params.get('range'))?.[0] ?? '24h'
   const off = node.state === 'switched_off' || !can(node, 'metrics')
+  const hidden = useHidden(node)
   const metrics = useMetrics(node.id, range, !off)
   if (off) return <p className="empty">{node.state === 'switched_off' ? 'No numbers can be read while the node is switched off.' : 'This node’s version can’t give numbers over time.'}</p>
   return (
@@ -49,6 +51,7 @@ export function Charts() {
         ))}
       </fieldset>
       <p className="quiet">{range === '24h' ? 'By the hour, in your time.' : 'By the day. Days are in UTC.'}</p>
+      {hidden('cost_total') ? <p>Cost: <Mark show /></p> : null}
       {metrics.error ? <ErrorBox error={metrics.error} onRetry={() => void metrics.refetch()} /> : null}
       {metrics.isPending ? <Skeleton rows={8} /> : null}
       {metrics.data ? <div className={metrics.isPlaceholderData ? 'stale' : undefined}><All data={metrics.data} /></div> : null}

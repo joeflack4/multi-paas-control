@@ -18,7 +18,7 @@ const SWITCHED = ['switched_off', 'changes_off', 'decisions_off']
 const UNSURE = 'Nobody knows whether this happened. Check the node before trying again.'
 
 function invalidate() {
-  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview', 'setup', 'setups', 'site-keys', 'agents', 'limits', 'home', 'client', 'call']) void queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview', 'setup', 'setups', 'site-keys', 'agents', 'limits', 'view', 'home', 'client', 'call']) void queryClient.invalidateQueries({ queryKey: [key] })
 }
 /** Control's copy of a node's state is from before the change, such as its pauses, so a node that was asked is asked again. */
 function reread(action: AnyAction) {

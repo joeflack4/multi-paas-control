@@ -148,6 +148,11 @@ describe('the summary', () => {
     expect(text).toContain('The pause was set on your side')
     expect(text).not.toMatch(/Secret|user_9|support|aaaa/)
   })
+  test('no cost or tokens, which the client may not see, and a change of what they see is said', () => {
+    const text = summaryText({ ...facts, unusual: [{ metric: 'cost', before: 0.01, after: 0.09, since: null }], done: [{ type: 'view.set', at: ago(1) }] }, null)
+    expect(text).toContain('We changed what you see in your dashboard.')
+    expect(text).not.toMatch(/\$|token|0\.09/i)
+  })
   test('in the client’s time zone, when there is one', () => expect(summaryText(facts, 'America/New_York')).toContain('23 Dec, 05:00'))
   test('a node that doesn’t answer, and a quiet one', () => {
     const none = { status: null, failures: null, unusual: [], changes: [], done: [] }

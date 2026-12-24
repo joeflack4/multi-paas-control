@@ -1,7 +1,7 @@
 /** What a node answers, once the pass is right and the client allows it. */
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { Bodies, LimitName, RunStatus, type Agents, type Changes, type Check, type Limits, type Metrics, type Run, type RunLine, type RunText, type Status } from '../shared/node-protocol.ts'
+import { Bodies, LimitName, RunStatus, type Agents, type Changes, type Check, type Limits, type Metrics, type Run, type RunLine, type RunText, type Status, type View } from '../shared/node-protocol.ts'
 import { DAY, HOUR, changed, makeRun, modelStep, newestFirst, step, toolStep, type ChangeLine, type Mode, type NodeData, type SimRun, type Tool } from './data.ts'
 import type { Event } from './events.ts'
 import type { Claims } from './pass.ts'
@@ -293,6 +293,7 @@ export const ROUTES: Route[] = [
     limits: LimitName.options.map((name) => ({ name, ...node.data.limits[name], used: used(node, name, now) })),
   } satisfies Limits)),
   read('runs', 'runs', (node, { query }) => runs(node, query)),
+  read('view', 'view', (node) => ok({ ...node.data.view, changed_at: isoOrNull(node.data.view.changed_at) } satisfies View)),
   read('runs/([^/]+)', 'runs', (node, { params }) => {
     const run = byId(node, params[0]!)
     return run ? ok(full(node, run)) : notFound()
@@ -400,6 +401,19 @@ export const ROUTES: Route[] = [
     record(node, now, 'tool', inControl(claims), `Set ${params[0]}/${t.name}`, { before: t.mode, after: next, reason: claims.reason! })
     t.mode = next
     return { result: { mode: next } }
+  }),
+
+  change('PUT', 'view', 'view', Bodies.view, (node, { claims, now }, { parts, expected }) => {
+    const ids = Object.keys(parts)
+    const found = ids.map((id) => node.data.view.parts.find((p) => p.id === id))
+    if (!ids.length || found.some((p) => !p) || Object.keys(expected).length !== ids.length || ids.some((id) => !Object.hasOwn(expected, id))) return invalid()
+    if (found.some((p) => p!.shown !== expected[p!.id])) return changedState()
+    for (const p of found) p!.shown = parts[p!.id] ?? p!.file_shown
+    Object.assign(node.data.view, { changed_at: now, by: claims.name, via: 'control' })
+    const listed = (shown: boolean) => found.filter((p) => p!.shown === shown).map((p) => p!.name.toLowerCase()).join(', ')
+    const what = ['Changed what the client sees', ...(listed(true) ? [`Shown: ${listed(true)}`] : []), ...(listed(false) ? [`Hidden: ${listed(false)}`] : [])].join('. ')
+    record(node, now, 'other', inControl(claims), what.slice(0, 500), { reason: claims.reason! })
+    return { result: { parts: Object.fromEntries(node.data.view.parts.map((p) => [p.id, p.shown])) } }
   }),
 
   change('PUT', 'limits/([^/]+)', 'set_limits', Bodies.limit, (node, { params, claims, now }, { value, expected }) => {

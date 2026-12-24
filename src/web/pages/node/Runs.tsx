@@ -7,6 +7,7 @@ import { useRuns } from '../../data/runs.ts'
 import { fromLocal, pasted } from '../../data/zone.ts'
 import { ErrorBox, More, Skeleton } from '../../ui/basics.tsx'
 import { RunTable } from '../../ui/RunTable.tsx'
+import { Mark, useHidden } from '../../data/view.tsx'
 import { useNodeContext } from './Node.tsx'
 
 export function NoRuns({ node }: { node: NodeLine }) {
@@ -82,6 +83,7 @@ export function Runs() {
   const runs = useRuns(node.id, { status, agent, reason_code, org, user, request_id, since, until }, 25, !off)
   const lines = runs.data?.pages.flatMap((page) => page.runs)
 
+  const hidden = useHidden(node)
   const apply: Apply = (next) => setParams(Object.fromEntries(Object.entries(next).filter(([, value]) => value)), { replace: true })
   // The request id that was just pasted or typed. Once it finds one run, that run is opened. Going back doesn't jump again.
   const wanted = useRef('')
@@ -103,6 +105,7 @@ export function Runs() {
       {runs.error ? <ErrorBox error={runs.error} onRetry={() => void (lines ? runs.fetchNextPage() : runs.refetch())} /> : null}
       {runs.error && (user || request_id) ? <p className="quiet">An older version of the node can’t search by user or request id. Take them out, and use the time.</p> : null}
       {runs.isPending ? <Skeleton rows={8} /> : null}
+      {lines?.length && hidden('cost_run') ? <p>Cost of each run: <Mark show /></p> : null}
       {lines ? (lines.length ? <RunTable node={node.id} runs={lines} label="Runs" zone={node.time_zone} /> : <p className="empty">No run matches.</p>) : null}
       <More has={runs.hasNextPage} busy={runs.isFetchingNextPage} onMore={() => void runs.fetchNextPage()} />
     </section>
