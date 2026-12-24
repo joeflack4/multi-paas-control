@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { NodeLine, View } from '../../shared/api.ts'
 import { api } from './api.ts'
+import { limitHidden } from './limit-hidden.ts'
 
 /** Only asked of a node that has said it can, and can be reached: a mark is no reason to wake or to fail. */
 export const hasView = (node: NodeLine) => !!node.status?.can.includes('view') && node.state !== 'switched_off' && node.state !== 'unreachable'
@@ -19,6 +20,8 @@ export function Mark({ show, words = 'hidden from the client' }: { show: boolean
   return show ? <span className="hiddenmark">{words}</span> : null
 }
 
-/** For a limit, by its name. Those of runs have nothing to do with cost. */
-export const limitHidden = (hidden: (part: string) => boolean, name: string) =>
-  name.startsWith('usd') && (hidden('limit') || (name === 'usd_per_day' && hidden('cost_total')))
+/** For a limit, by its name. */
+export function useLimitHidden(node: NodeLine) {
+  const view = useView(node)
+  return (name: string) => limitHidden(view.data?.parts, name)
+}

@@ -6,7 +6,7 @@ import { LIMITS, useLimits } from '../../data/limits.ts'
 import { whole } from '../../data/format.ts'
 import { blocked } from '../../data/may.ts'
 import { can } from '../../data/nodes.ts'
-import { limitHidden, Mark, useHidden } from '../../data/view.tsx'
+import { Mark, useLimitHidden } from '../../data/view.tsx'
 import { ActionDialog } from '../../ui/ActionDialog.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { useNodeContext } from './Node.tsx'
@@ -18,7 +18,7 @@ function One({ limit, node, why, ask }: { limit: Limit; node: NodeLine; why: str
   const [label, format] = LIMITS[limit.name] ?? [limit.name, whole]
   const [value, setValue] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
-  const hidden = useHidden(node)
+  const limitHidden = useLimitHidden(node)
   const set = (next: number | null) => ask({ type: 'limit.set', node_id: node.id, limit: limit.name, value: next })
   const share = limit.used === null || limit.value <= 0 ? 0 : limit.used / limit.value
 
@@ -34,7 +34,7 @@ function One({ limit, node, why, ask }: { limit: Limit; node: NodeLine; why: str
 
   return (
     <section className="agent" aria-label={label}>
-      <h2>{label} <Mark show={limitHidden(hidden, limit.name)} /></h2>
+      <h2>{label} <Mark show={limitHidden(limit.name)} /></h2>
       <Facts items={[
         [limit.used === null ? 'Used now' : 'Used now, of the limit', limit.used === null ? 'Not counted: it holds for each run' : <>
           {format(limit.used)} of {format(limit.value)}

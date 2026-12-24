@@ -329,6 +329,10 @@ test('marks on runs, a run and limits, and none for what is shown', async ({ pag
   await expect(page.locator('main')).toContainText('Step by step')
   await expect(page.getByRole('region', { name: 'State of the node' })).toHaveCount(0)
   await expect(page.locator('.hiddenmark')).toHaveCount(0)
+  // Everything shown, and a run's limit still isn't: the client's dashboard never has it
+  await page.goto(`/nodes/${NODE}/limits`)
+  await expect(page.getByRole('region', { name: 'Cost of one run' })).toContainText('hidden from the client')
+  await expect(page.getByRole('region', { name: 'Cost today, all companies' })).not.toContainText('hidden from the client')
 })
 
 test('what the client sees on their page: asked for with a button, and only the owner changes it', async ({ page }) => {
