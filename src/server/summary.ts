@@ -18,7 +18,7 @@ export interface SummaryFacts {
 
 const DONE: Record<ActionRequest['type'], string> = {
   'run.stop': 'We stopped a run', 'run.decide': 'We decided a waiting run', 'run.retry': 'We started a run again', 'agent.pause': 'We paused an assistant',
-  'agent.resume': 'We resumed an assistant', 'tool.set': 'We changed what one of its tools may do', 'limit.set': 'We changed a limit',
+  'agent.resume': 'We resumed an assistant', 'tool.set': 'We changed what one of its tools may do', 'limit.set': 'We changed a limit', 'view.set': 'We changed what you see in your dashboard',
 }
 const CHANGED: Record<string, string> = {
   version: 'The software was updated', tool: 'What a tool may do was changed', limit: 'A limit was changed', pause: 'An assistant was paused', resume: 'An assistant was resumed',

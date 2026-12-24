@@ -139,5 +139,5 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     return ok({ runs: found.slice(from, from + limit).map(short), next: found.length > from + limit ? String(from + limit) : null })
   }
 
-  return { handle, world, calls, bodies, clients }
+  return { handle, acts, world, calls, bodies, clients }
 }

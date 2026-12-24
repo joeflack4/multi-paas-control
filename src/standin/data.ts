@@ -29,11 +29,14 @@ export interface Pause { agent: string | null; since: number; by: string; via: V
 export interface LimitValue { value: number; file_value: number; ceiling: number }
 export type ChangeLine = Omit<Change, 'at'> & { at: number; person?: string }
 
+export interface ViewPart { id: string; name: string; shown: boolean; file_shown: boolean }
 export interface NodeData {
   id: string
   version: string; commit: string; model: string
   started: number; deployed: number
   can: string[]
+  /** What the client's own people see in their dashboard. */
+  view: { parts: ViewPart[]; changed_at: number | null; by: string | null; via: Via | null }
   connection: { mode: 'full' | 'read' | 'off'; text: boolean; decisions: boolean; since: number | null; by: string | null }
   /** Requests of the client's app that were refused in 24 hours. Null: this version doesn't count them. */
   refused: { wrong_key: number; too_many: number; invalid: number } | null
@@ -112,6 +115,11 @@ const PROFILES: Record<string, Profile> = {
     agents: () => [agent('support', '1', tool('find_order', 'Find an order'), tool('refund_order', 'Refund an order', 'ask'), tool('update_stock', 'Update stock', 'on', true))],
   },
 }
+/** Cost, tokens and the limit are hidden unless somebody says otherwise. Names of models are shown. */
+const VIEW_PARTS: [string, string, boolean][] = [
+  ['cost_total', 'Cost in total and by day', false], ['cost_run', 'Cost of each run and confirmed result', false], ['cost_parts', 'Cost by agent, build and model', false],
+  ['tokens', 'Tokens', false], ['limit', 'The cost limit, and how much is used', false], ['cost_evals', 'Cost of evaluations', false], ['models', 'Names of models', true],
+]
 export const NODE_IDS = Object.keys(PROFILES)
 
 export function step(at: number, kind: Step['kind'], more: Partial<Step> = {}): Step {
@@ -228,15 +236,16 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   if (!profile) throw new Error(`No made-up node called ${id}`)
   const random = seeded(id)
   const old = id === 'old-mill-main'
-  const all = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events']
+  const all = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events', 'view']
   const limit = (value: number, ceiling: number): LimitValue => ({ value, file_value: value, ceiling })
   const data: NodeData = {
     id, random,
     say: (words) => (mark ? `${words} ${mark}` : words),
     version: old ? '0.6.2' : '1.4.0', commit: random.hex(12), model: old ? 'small-1' : 'small-2',
     started: now - 9 * DAY, deployed: now - 9 * DAY,
-    can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check', 'events'].includes(c)) : all,
+    can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check', 'events', 'view'].includes(c)) : all,
     connection: { mode: 'full', text: false, decisions: id === 'harbor-books-main' || id === 'demo-shop-test', since: null, by: null },
+    view: { parts: VIEW_PARTS.map(([id, name, shown]) => ({ id, name, shown, file_shown: shown })), changed_at: null, by: null, via: null },
     refused: old ? null : { wrong_key: 0, too_many: 0, invalid: 0 },
     broken: false,
     agents: profile.agents(),

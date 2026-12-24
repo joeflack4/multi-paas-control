@@ -1,7 +1,7 @@
 /** Routes about nodes. The list and one node come from the database. The rest asks the node. */
 import { z } from 'zod'
 import type { NodeHint, NodeLine } from '../shared/api.ts'
-import { Agents, Changes, Check, Limits, Metrics, Run, RunStatus, Runs, RunText, Status } from '../shared/node-protocol.ts'
+import { Agents, Changes, Check, Limits, Metrics, Run, RunStatus, Runs, RunText, Status, View } from '../shared/node-protocol.ts'
 import type { Client, Db } from './db.ts'
 import { noteOnCall } from './calls.ts'
 import { hints } from './events.ts'
@@ -153,6 +153,7 @@ export function nodeRoutes(ask: NodeClient) {
     route('get', '/api/nodes/:node/limits', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/limits', Limits)),
     route('get', '/api/nodes/:node/changes', viewer, z.strictObject({ node: id, cursor: z.string().min(1).max(300).optional() }), async ({ db, person }, { node, cursor }) =>
       read(db, ask, await getNode(db, node), person, `/changes${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`, Changes)),
+    route('get', '/api/nodes/:node/view', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/view', View)),
     route('get', '/api/nodes/:node/check', viewer, one, async ({ db, person }, input) => {
       const node = await getNode(db, input.node)
       await noteOnCall(db, person, node, 'Asked the node to test itself')

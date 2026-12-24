@@ -40,6 +40,13 @@ const ACTIONS: Action[] = [
   { name: 'tool to ask', gone: /^(Ask first|Turn off|Back to the file)/, needs: 'tools', title: 'Change the tool', path: () => `/nodes/${NODE}/agents`, open: press('Ask first: change_address of support'), sent: () => ({ type: 'tool.set', agent: 'support', tool: 'change_address', mode: 'ask' }) },
   { name: 'limit', gone: /^(Change:|Back to)/, needs: 'set_limits', title: 'Change the limit', path: () => `/nodes/${NODE}/limits`, sent: () => ({ type: 'limit.set', limit: 'runs_per_minute', value: 10 }),
     open: async (page) => { await page.getByRole('textbox', { name: 'New value: Runs in the last minute' }).fill('10'); await page.getByRole('button', { name: 'Change: Runs in the last minute' }).click() } },
+  { name: 'what the client sees', gone: /^(Change)$/, needs: 'view', title: 'Change what the client sees', path: () => `/nodes/${NODE}`, sent: () => ({ type: 'view.set', parts: { cost_total: true, models: false } }),
+    open: async (page) => {
+      const section = page.getByRole('region', { name: 'What the client sees' })
+      await section.getByRole('switch', { name: 'Cost in total and by day' }).click()
+      await section.getByRole('switch', { name: 'Names of models' }).click()
+      await section.getByRole('button', { name: 'Change', exact: true }).click()
+    } },
 ]
 
 for (const action of ACTIONS) {
@@ -280,4 +287,59 @@ test('the overview says what can be done, and why not', async ({ page }) => {
   await page.goto(`/nodes/${NODE}`)
   await can.getByRole('link', { name: 'Change a limit' }).click()
   await expect(page).toHaveURL(/limits$/)
+})
+
+// ---- What the client sees
+
+test('what the client sees: switches, what the file says, and marks on what they can’t see', async ({ page }) => {
+  const mock = await start(page)
+  await page.goto(`/nodes/${NODE}`)
+  const section = page.getByRole('region', { name: 'What the client sees' })
+  const cost = section.getByRole('switch', { name: 'Cost in total and by day' })
+  await expect(cost).toHaveAttribute('aria-checked', 'false')
+  await expect(cost).toHaveText('Hidden')
+  await expect(section).toContainText('Nobody has changed it: it is as the file says.')
+  await expect(section.getByRole('button', { name: 'Change', exact: true })).toBeDisabled()
+  await expect(page.getByRole('region', { name: 'State of the node' })).toContainText('hidden from the client')
+  await cost.click()
+  await expect(section).toContainText('not changed yet, now hidden')
+  await section.getByRole('button', { name: 'Change', exact: true }).click()
+  await confirm(page, 'Change what the client sees')
+  await dialog(page).getByRole('button', { name: 'Close' }).click()
+  await expect(cost).toHaveAttribute('aria-checked', 'true')
+  await expect(section).toContainText('Last changed by Sam Rivers, from Control')
+  // Back to what the file says is sent as that
+  await cost.click()
+  await section.getByRole('button', { name: 'Change', exact: true }).click()
+  await expect(dialog(page)).toContainText('What happens')
+  expect(mock.bodies['POST /actions/preview']).toEqual({ action: { type: 'view.set', node_id: NODE, parts: { cost_total: null } } })
+})
+
+test('marks on runs, a run and limits, and none for what is shown', async ({ page }) => {
+  const mock = await start(page)
+  await page.goto(`/nodes/${NODE}/runs`)
+  await expect(page.locator('main')).toContainText('Cost of each run: hidden from the client')
+  await page.goto(runPath('running')(mock))
+  await expect(page.locator('main')).toContainText('Cost and tokens of each step: hidden from the client')
+  await page.goto(`/nodes/${NODE}/limits`)
+  await expect(page.getByRole('region', { name: 'Cost of one run' })).toContainText('hidden from the client')
+  await expect(page.getByRole('region', { name: 'Runs in the last minute' })).not.toContainText('hidden from the client')
+  for (const part of mock.acts.viewOf(NODE).parts) part.shown = true
+  await page.goto(runPath('running')(mock))
+  await expect(page.locator('main')).toContainText('Step by step')
+  await expect(page.getByRole('region', { name: 'State of the node' })).toHaveCount(0)
+  await expect(page.locator('.hiddenmark')).toHaveCount(0)
+})
+
+test('what the client sees on their page: asked for with a button, and only the owner changes it', async ({ page }) => {
+  const mock = await start(page)
+  mock.world.person!.role = 'helper'
+  await page.goto('/clients/harbor-books')
+  const section = page.getByRole('region', { name: 'What the client sees' })
+  await expect(section.getByRole('button', { name: 'Show what they see' })).toBeVisible()
+  expect(mock.calls).not.toContain(`GET /nodes/${NODE}/view`)
+  await section.getByRole('button', { name: 'Show what they see' }).click()
+  await expect(section.getByRole('switch', { name: 'Tokens' })).toBeDisabled()
+  await expect(section).toContainText('Only the owner can do this.')
+  await noSidewaysScroll(page)
 })

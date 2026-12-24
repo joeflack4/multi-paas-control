@@ -372,3 +372,22 @@ describe('test helpers and keys', () => {
     rmSync(dir, { recursive: true })
   })
 })
+
+test('what the client sees: changed all or none, and said in the changes', async () => {
+  const s = await standin()
+  const node = 'harbor-books-main'
+  const read = async () => (await s.get(node, 'view')).body
+  const shown = async () => Object.fromEntries((await read()).parts.map((p: any) => [p.id, p.shown]))
+  const put = (parts: object, expected: object) => s.post(node, 'view', { action_id: newId(), parts, expected }, 'PUT')
+  expect(await shown()).toEqual({ cost_total: false, cost_run: false, cost_parts: false, tokens: false, limit: false, cost_evals: false, models: true })
+  refused(await put({ cost_total: true, models: false }, { cost_total: false, models: false }), 409, 'changed')
+  refused(await put({ cost_total: true, nothing: true }, { cost_total: false, nothing: false }), 422, 'invalid')
+  refused(await put({ cost_total: true }, { models: true }), 422, 'invalid')
+  expect((await shown()).cost_total).toBe(false)
+  expect((await put({ cost_total: true, models: false }, { cost_total: false, models: true })).status).toBe(200)
+  expect(await read()).toMatchObject({ by: 'Test Person', via: 'control' })
+  expect((await s.get(node, 'changes')).body.changes[0]).toMatchObject({ kind: 'other', what: 'Changed what the client sees. Shown: cost in total and by day. Hidden: names of models' })
+  expect((await put({ models: null }, { models: false })).body.result.parts.models).toBe(true)
+  refused(await s.get('old-mill-main', 'view'), 404, 'unsupported')
+  await s.server.close()
+})

@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router
 import type { NodeLine } from '../../../shared/api.ts'
 import { sentence, whole } from '../../data/format.ts'
 import { useNode, useRefresh } from '../../data/nodes.ts'
+import { Mark, useHidden } from '../../data/view.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { Badge, StateBadge } from '../../ui/Badge.tsx'
 import { CallControls } from '../../ui/Calls.tsx'
@@ -38,6 +39,7 @@ export function useFreshNode(node: NodeLine | undefined, check: () => void) {
 function Top({ node }: { node: NodeLine }) {
   const refresh = useRefresh(node.id)
   const status = node.state === 'switched_off' ? null : node.status
+  const hidden = useHidden(node)
   useFreshNode(node, refresh.check)
 
   return (
@@ -70,7 +72,8 @@ function Top({ node }: { node: NodeLine }) {
             ))}
           </ul>
           <Facts items={[
-            ['Cost today', <Cost used={status.today.usd} limit={status.today.usd_limit} />],
+            ['Cost today', <><Cost used={status.today.usd} limit={status.today.usd_limit} />
+              <Mark show={hidden('cost_total') || hidden('limit')} words={hidden('cost_total') ? undefined : 'limit hidden from the client'} /></>],
             ['Failed, 24 h', `${whole(status.counts.failed_24h)} of ${whole(status.counts.runs_24h)}`],
             ['Waiting for a person', <>{status.counts.waiting}{status.counts.oldest_waiting_at ? <span className="sub">oldest from <Time at={status.counts.oldest_waiting_at} /></span> : null}</>],
             ['Running', status.counts.running],

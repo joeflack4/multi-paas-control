@@ -1,5 +1,5 @@
 // What the made-up Control says about agents, limits, text, and the actions on them. Made from the fixtures.
-import type { ActionPreview, ActionRequest, Agents, Limits, NodeLine, RunText } from '../src/shared/api.ts'
+import type { ActionPreview, ActionRequest, Agents, Limits, NodeLine, RunText, View } from '../src/shared/api.ts'
 import type { World } from './fixtures.ts'
 
 /** Text that only the client's users and a look at text may see. Tests search the page for it. */
@@ -10,6 +10,17 @@ const tool = (name: string, title: string, changes: boolean, file_mode: 'on' | '
 export function actMock(world: World) {
   const agents = new Map<string, Agents['agents']>()
   const limits = new Map<string, Limits['limits']>()
+  const views = new Map<string, View>()
+  function viewOf(id: string): View {
+    if (!views.has(id)) {
+      const part = (partId: string, name: string, shown: boolean) => ({ id: partId, name, shown, file_shown: shown })
+      views.set(id, {
+        changed_at: null, by: null, via: null,
+        parts: [part('cost_total', 'Cost in total and by day', false), part('cost_run', 'Cost of each run and confirmed result', false), part('tokens', 'Tokens', false), part('limit', 'The cost limit, and how much is used', false), part('models', 'Names of models', true)],
+      })
+    }
+    return views.get(id)!
+  }
   const node = (id: string) => world.nodes.find((n) => n.id === id)!
   const covering = (n: NodeLine, agent: string) => n.status!.pauses.filter((p) => p.agent === null || p.agent === agent)
 
@@ -41,7 +52,7 @@ export function actMock(world: World) {
   })
 
   const refusal = (status: number, code: string, error: string) => ({ status, body: { error, code } })
-  const needs: Record<ActionRequest['type'], string> = { 'run.stop': 'stop', 'run.decide': 'decide', 'run.retry': 'retry', 'agent.pause': 'pause', 'agent.resume': 'pause', 'tool.set': 'tools', 'limit.set': 'set_limits' }
+  const needs: Record<ActionRequest['type'], string> = { 'run.stop': 'stop', 'run.decide': 'decide', 'run.retry': 'retry', 'agent.pause': 'pause', 'agent.resume': 'pause', 'tool.set': 'tools', 'limit.set': 'set_limits', 'view.set': 'view' }
 
   /** The title and the words of a preview, or why the server would say no. */
   function preview(action: ActionRequest, id: string, passkey: boolean): { status: number; body: unknown } {
@@ -52,8 +63,8 @@ export function actMock(world: World) {
     const title = {
       'run.stop': 'Stop this run', 'run.decide': 'approve' in action && action.approve ? 'Approve this step' : 'Refuse this step', 'run.retry': 'Try this run again',
       'agent.pause': `Pause ${'agent' in action ? action.agent ?? 'all agents' : ''}`, 'agent.resume': `Resume ${'agent' in action ? action.agent ?? 'all agents' : ''}`,
-      'tool.set': 'Change the tool', 'limit.set': 'Change the limit',
-    }[action.type]
+      'tool.set': 'Change the tool', 'limit.set': 'Change the limit', 'view.set': 'Change what the client sees',
+    }[action.type]!
     const body: ActionPreview = {
       id, title, effects: [`What happens: ${title}`], before: 'Now', after: 'Later', warnings: [],
       passkey, passkey_why: passkey ? 'This is a risky action, so it needs your passkey' : null, expires_at: new Date(Date.now() + 300_000).toISOString(),
@@ -75,6 +86,11 @@ export function actMock(world: World) {
       const found = limitsOf(action.node_id).find((l) => l.name === action.limit)!
       found.value = action.value ?? found.file_value
     }
+    if (action.type === 'view.set') {
+      const view = viewOf(action.node_id)
+      for (const p of view.parts) if (p.id in action.parts) p.shown = action.parts[p.id] ?? p.file_shown
+      Object.assign(view, { changed_at: new Date().toISOString(), by, via: 'control' })
+    }
     if (action.type === 'run.decide' || action.type === 'run.retry' || action.type === 'run.stop') {
       const run = world.runs[action.node_id]!.find((r) => r.id === action.run_id)!
       if (action.type === 'run.decide') Object.assign(run, { status: 'running', approval: null, waiting_for: null })
@@ -83,6 +99,8 @@ export function actMock(world: World) {
   }
 
   function handle(key: string): { status: number; body: unknown } | null {
+    const sees = /^GET \/nodes\/([^/]+)\/view$/.exec(key)
+    if (sees) return { status: 200, body: viewOf(sees[1]!) }
     const read = /^GET \/nodes\/([^/]+)\/(agents|limits)$/.exec(key)
     if (read) return { status: 200, body: read[2] === 'agents' ? { agents: agentsOf(read[1]!) } : { limits: limitsOf(read[1]!) } }
     const look = /^POST \/nodes\/([^/]+)\/runs\/([^/]+)\/text$/.exec(key)
@@ -90,5 +108,5 @@ export function actMock(world: World) {
     return node(look[1]!).status!.connection.text ? { status: 200, body: text(look[2]!) } : refusal(409, 'text_off', 'The client doesn’t allow Control to see text')
   }
 
-  return { handle, preview, apply }
+  return { handle, preview, apply, viewOf }
 }

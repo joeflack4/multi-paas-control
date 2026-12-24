@@ -142,6 +142,18 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   await expect(asked).toContainText('Done.')
   await asked.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('region', { name: 'Agent support' })).toContainText('Working')
+  // What the client sees in their own dashboard: cost on, and the node says so in its changes
+  await page.getByRole('link', { name: 'Overview' }).click()
+  const sees = page.getByRole('region', { name: 'What the client sees' })
+  await sees.getByRole('switch', { name: 'Cost in total and by day' }).click()
+  await sees.getByRole('button', { name: 'Change', exact: true }).click()
+  await asked.getByRole('textbox').fill('They asked to see their cost')
+  await asked.getByRole('button', { name: 'Change what the client sees' }).click()
+  await expect(asked).toContainText('Done.')
+  await asked.getByRole('button', { name: 'Close' }).click()
+  await expect(sees).toContainText('Last changed by Sam Rivers, from Control')
+  await expect(page.getByRole('region', { name: 'What changed?' })).toContainText('Changed what the client sees. Shown: cost in total and by day')
+
   await page.goto('/clients/harbor-books')
   const call = page.getByRole('list', { name: 'Calls' }).locator('> li').first()
   await call.getByText('Done during the call').click()
