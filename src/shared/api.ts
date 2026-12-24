@@ -21,8 +21,15 @@ export interface Person { id: string; name: string; role: Role; may_read_text: b
 // Every request that isn't a GET sends the header `X-Control: 1`.
 // POST /api/auth/register/options  {token, name?}  -> WebAuthn options    POST /api/auth/register/verify  {token, response} -> Session
 // POST /api/auth/login/options     {}              -> WebAuthn options    POST /api/auth/login/verify     {response} -> Session
-// POST /api/auth/again/options     {}              -> WebAuthn options    POST /api/auth/again/verify     {response} -> {ok: true}   (before a risky action)
+// POST /api/auth/again/options     {for: PasskeyFor} -> WebAuthn options  POST /api/auth/again/verify     {response} -> {ok: true}
 // POST /api/auth/logout            {}              -> {ok: true}
+// A GET that the page sends by itself, with nobody touching it, has the header `X-Control-Auto: 1`. It doesn't keep the session open.
+/** What the passkey is asked for again. One use opens this one action, or one look at this run's text, once and within 5 minutes. Signing in doesn't count. */
+export const PasskeyFor = z.union([
+  z.strictObject({ action: z.string().regex(/^[0-9a-f]{32}$/) }),
+  z.strictObject({ text: z.strictObject({ node_id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/), run_id: z.string().regex(/^[0-9a-f]{32}$/) }) }),
+])
+export type PasskeyFor = z.infer<typeof PasskeyFor>
 
 /**
  * How Control sees a node. Worked out by the server from its last answer.
@@ -46,7 +53,7 @@ export interface NodeLine {
 // GET /api/nodes/:node/agents -> Agents        GET /api/nodes/:node/limits -> Limits
 // GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics
 // GET /api/nodes/:node/changes?cursor -> {changes: Change[], next: string | null}      GET /api/nodes/:node/check -> Check
-// POST /api/nodes/:node/runs/:run/text  {reason} -> RunText     Needs may_read_text. Is in the record
+// POST /api/nodes/:node/runs/:run/text  {reason} -> RunText     Needs may_read_text, and a passkey use for this look (403 `passkey_needed`). Is in the record
 
 /** Two steps for everything that reaches a node, a key, a person's rights or hosting. */
 export const ActionRequest = z.discriminatedUnion('type', [
@@ -66,10 +73,11 @@ export interface ActionPreview {
   effects: string[] // What will happen, in plain words
   before: string | null; after: string | null
   warnings: string[]
-  passkey: boolean // Risky, so the passkey is asked again first (/api/auth/again), unless that was under 5 minutes ago
+  passkey: boolean // The passkey is asked first, for this action (/api/auth/again)
+  passkey_why: string | null // Why, such as "You made 5 changes in the last 10 minutes, so each further one needs your passkey"
   expires_at: string
 }
-/** POST /api/actions/:id/confirm {reason} -> ActionResult. Once, by the same person. 409 `changed`: look again. 403 `passkey_needed`. */
+/** POST /api/actions/:id/confirm {reason} -> ActionResult. Once, by the same person. 409 `changed`: look again. 403 `passkey_needed`, also when the preview didn't say so: many changes were made in between. */
 export interface ActionResult { id: string; state: 'done' | 'refused' | 'unsure'; message: string; result: Record<string, unknown> | null }
 
 /** `person` is an id or a name, `kind` a kind or its start, such as `action`. GET /api/record?node&client&person&kind&before&limit -> {lines: RecordLine[], next: number | null}, newest first */

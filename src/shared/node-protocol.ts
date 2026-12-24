@@ -4,11 +4,16 @@ import { z } from 'zod'
 export const PROTOCOL = 1
 export const PASS_SECONDS = 60
 
-const at = z.iso.datetime({ offset: true })
+/** One line. No control characters, and no half characters: a database refuses some of them. */
+const text = (max: number) => z.string().max(max).regex(/^[^\p{Cc}\p{Cs}]*$/u)
+const at = z.iso.datetime({ offset: true }).refine((time) => {
+  const ms = Date.parse(time)
+  return ms >= Date.UTC(2000, 0) && ms < Date.UTC(2101, 0)
+}, 'must be between 2000 and 2100')
 const count = z.number().int().nonnegative()
 const usd = z.number().nonnegative()
-const name = z.string().min(1).max(120)
-const words = z.string().max(500)
+const name = text(120).min(1)
+const words = text(500)
 
 export const RunStatus = z.enum(['running', 'waiting_for_approval', 'done', 'failed', 'stopped'])
 export const ReasonCode = z.enum([
@@ -35,11 +40,11 @@ export const LimitName = z.enum(['model_calls_per_run', 'usd_per_run', 'usd_per_
 export const Limit = z.object({ name: LimitName, value: z.number(), file_value: z.number(), ceiling: z.number(), used: z.number().nullable() })
 
 export const Status = z.object({
-  protocol: z.number().int(), node: name, version: name, commit: z.string().max(64).nullable(),
+  protocol: z.number().int(), node: name, version: name, commit: text(64).nullable(),
   started_at: at, deployed_at: at.nullable(), now: at,
   services: z.array(z.object({ name, kind: name, health: Health, detail: words.nullable() })).min(1).max(20),
   connection: Connection,
-  can: z.array(z.string().max(40)).max(60),
+  can: z.array(text(40)).max(60),
   pauses: z.array(Pause).max(100),
   counts: z.object({ running: count, waiting: count, runs_24h: count, failed_24h: count, oldest_waiting_at: at.nullable(), last_run_at: at.nullish() }),
   /** Requests of the client's app that the node refused. Missing: the node doesn't count them. */
@@ -125,7 +130,7 @@ export const EventType = z.enum(['started', 'run_failed', 'run_waiting', 'limit_
 export const NodeEvents = z.strictObject({
   events: z.array(z.strictObject({
     id: z.string().regex(/^[0-9a-f]{32}$/), at, type: EventType,
-    data: z.record(z.string().max(40), z.union([z.string().max(500), z.number(), z.boolean(), z.null()])),
+    data: z.record(text(40), z.union([words, z.number(), z.boolean(), z.null()])),
   })).min(1).max(100),
 })
 
