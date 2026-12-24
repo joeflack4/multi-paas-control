@@ -6,7 +6,7 @@ const url = 'http://localhost:4330'
 export default defineConfig({
   testDir: 'e2e',
   testMatch: '*.spec.ts',
-  testIgnore: 'real.spec.ts', // Has its own config
+  testIgnore: 'real*.spec.ts', // Have their own config
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   reporter: process.env.CI ? 'line' : 'list',

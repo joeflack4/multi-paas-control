@@ -82,7 +82,7 @@ export function ClientSummary({ node }: { node: NodeLine }) {
         <div className="summary">
           <label className="field">
             <span>Summary for {node.client_name} <span className="quiet">(edit it before you copy it)</span></span>
-            <textarea ref={field} rows={14} value={text} onChange={(e) => { setText(e.target.value); setCopied(null) }} />
+            <textarea ref={field} rows={14} autoComplete="off" value={text} onChange={(e) => { setText(e.target.value); setCopied(null) }} />
           </label>
           <div className="actions">
             <button type="button" onClick={() => void copy()}>Copy</button>

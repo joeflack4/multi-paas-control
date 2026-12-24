@@ -42,7 +42,7 @@ function Filters({ params, apply }: { params: URLSearchParams; apply: (next: Rec
   const submit = (event: FormEvent) => { event.preventDefault(); apply(typed()) }
   const clients = [...new Map(nodes.data?.map((n) => [n.client_id, n.client_name])).entries()].sort((a, b) => a[1].localeCompare(b[1]))
   return (
-    <form className="filters" onSubmit={submit} aria-label="Filter the record">
+    <form autoComplete="off" className="filters" onSubmit={submit} aria-label="Filter the record">
       <label><span>Node</span>
         <select value={current.node} onChange={(e) => apply({ ...typed(), node: e.target.value })}>
           <option value="">Any</option>

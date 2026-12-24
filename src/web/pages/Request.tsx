@@ -31,7 +31,7 @@ function Answer({ request }: { request: SiteRequestFull }) {
     save.mutate({ state, message, node_url: state === 'ready' && url.trim() ? url.trim() : null })
   }
   return (
-    <form className="panel" onSubmit={submit}>
+    <form autoComplete="off" className="panel" onSubmit={submit}>
       <h2>What the customer sees</h2>
       <p className="quiet">The site shows these, and nothing else from here. Control sends no email.</p>
       <label className="field"><span>State</span>
@@ -69,7 +69,7 @@ function MakeClient({ request }: { request: SiteRequestFull }) {
   }
   const swap = (next: boolean) => { setKnown(next); setId(''); setProblem('') }
   return (
-    <form className="panel" onSubmit={submit} noValidate>
+    <form autoComplete="off" className="panel" onSubmit={submit} noValidate>
       <h2>Make this a client</h2>
       <p className="quiet">Later requests and payments of this customer go to the same client.</p>
       <fieldset className="choice"><legend className="hidden">New or known client</legend>

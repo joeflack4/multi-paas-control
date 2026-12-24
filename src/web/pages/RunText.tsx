@@ -60,7 +60,7 @@ export function TextLook({ node, run, text, onText }: { node: NodeLine; run: Run
       ) : !open ? (
         <div className="actions"><button type="button" onClick={() => setOpen(true)}>Look at the text</button></div>
       ) : (
-        <form className="box" onSubmit={(event) => void look(event)} noValidate aria-label="Look at the text">
+        <form autoComplete="off" className="box" onSubmit={(event) => void look(event)} noValidate aria-label="Look at the text">
           <p>This is the text of the client’s users. The look is written in the record here and at the node, with your name and reason.</p>
           <label className="field">
             <span>Reason <span className="quiet">(3 to 300 characters)</span></span>

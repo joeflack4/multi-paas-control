@@ -29,7 +29,7 @@ function MakeNode({ setup, act }: { setup: Setup; act: (action: AnyAction) => vo
   }
   return (
     <>
-      <form className="filters" onSubmit={submit} noValidate aria-label="Make the node">
+      <form autoComplete="off" className="filters" onSubmit={submit} noValidate aria-label="Make the node">
         <label><span>Node id, which you choose</span><input value={id} onChange={(e) => setId(e.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder={`${setup.client.id}-main`} /></label>
         <label><span>Label</span><input value={label} maxLength={60} onChange={(e) => setLabel(e.target.value)} /></label>
         <label><span>For</span><select value={environment} onChange={(e) => setEnvironment(e.target.value as 'production')}><Choices of={{ production: 'Real work', test: 'Tests' }} /></select></label>
@@ -69,7 +69,7 @@ function Note({ step, save, may }: { step: SetupStep; save: (body: object) => Pr
     )
   }
   return (
-    <form onSubmit={(event) => { event.preventDefault(); save({ note: text }).then(() => setText(null), () => {}) }}>
+    <form autoComplete="off" onSubmit={(event) => { event.preventDefault(); save({ note: text }).then(() => setText(null), () => {}) }}>
       <label className="field"><span>Note <span className="quiet">(no passwords or keys)</span></span><textarea rows={2} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} autoFocus /></label>
       <div className="buttons"><button type="button" onClick={() => setText(null)}>Cancel</button><button type="submit" className="primary">Save the note</button></div>
     </form>

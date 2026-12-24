@@ -109,7 +109,8 @@ test('the call view: one client only, clear that it is on, and leaving asks firs
   // Also in what is only in a list of choices, and in the title
   expect(await page.content()).not.toMatch(OTHERS)
   await page.goto('/clients/pine-dental')
-  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('That address isn’t shown in the call view')
+  await expect(page).toHaveURL('/')
   await expect(page.locator('body')).not.toContainText(OTHERS)
 
   await banner(page).getByRole('button', { name: 'Leave the call view' }).click()
@@ -136,4 +137,17 @@ test('other tabs of the browser start over when the view is turned on', async ({
   await page.getByRole('switch', { name: 'Call view: off' }).click()
   await expect(banner(other)).toBeVisible()
   await expect(other.locator('body')).not.toContainText(OTHERS)
+})
+
+test('a page that the browser kept whole is hidden, and loaded anew when somebody goes back to it', async ({ page }) => {
+  await serve(page)
+  await page.goto('/clients')
+  await expect(page.getByRole('main')).toContainText('Pine Dental')
+  // Playwright's browser never keeps one, so the events are made here
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+  await expect(page.locator('body')).toBeHidden()
+  const loaded = page.waitForEvent('load')
+  await page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })) })
+  await loaded
+  await expect(page.getByRole('main')).toContainText('Pine Dental')
 })

@@ -1,52 +1,11 @@
 /** From start to finish: pages, server, database and made-up nodes. Nothing is mocked but the passkey device. */
-import { randomBytes } from 'node:crypto'
-import type { Server } from 'node:http'
-import { fileURLToPath } from 'node:url'
-import { createApp } from '../src/server/app.ts'
 import { makeLink } from '../src/server/auth.ts'
-import { readConfig } from '../src/server/config.ts'
-import { connect, type Db } from '../src/server/db.ts'
-import { createDatabase, migrate } from '../src/server/migrate.ts'
-import { openIntake } from '../src/server/intake.ts'
-import { seed, seedIntake } from '../src/server/seed.ts'
-import { openDatabase } from '../src/server/start.ts'
-import { startStandin } from '../src/standin/server.ts'
-import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../src/standin/site.ts'
+import { madeUpCustomer, siteSender } from '../src/standin/site.ts'
 import { expect, test, virtualPasskeys } from './helpers.ts'
+import { stack } from './real-stack.ts'
 
-let server: Server, owner: Db, db: Db, intakeDb: Db, standin: Awaited<ReturnType<typeof startStandin>>
-const siteKey = newSiteKey()
-const name = `test_${randomBytes(6).toString('hex')}`
-
-test.beforeAll(async ({ baseURL }) => {
-  const url = new URL(process.env.TEST_DATABASE_URL!)
-  url.pathname = `/${name}`
-  await createDatabase(url.href)
-  await migrate(url.href)
-  owner = connect(url.href)
-  url.username = 'control_app'
-  const config = readConfig({ CONTROL_DEV: '1', CONTROL_ORIGIN: baseURL, CONTROL_DATABASE_URL: url.href, CONTROL_KEY_ENCRYPTION_KEY: randomBytes(32).toString('hex') })
-  let keys = {}
-  standin = await startStandin({ port: 0, keys: () => keys, wakeMs: 200 })
-  keys = await seed(owner, config.encryptionKey, standin.url)
-  await seedIntake(owner, standin.eventKeys, sitePublicKey(siteKey))
-  db = await openDatabase(config)
-  url.username = 'control_intake'
-  intakeDb = await openIntake(url.href)
-  server = createApp({ config, db, intake: { db: intakeDb }, webDir: fileURLToPath(new URL('../dist/e2e-real', import.meta.url)) }).listen(4340, 'localhost')
-  await new Promise((done) => server.once('listening', done))
-})
-test.afterAll(async () => {
-  server?.closeAllConnections()
-  await new Promise((done) => (server ? server.close(done) : done(null)))
-  await standin?.close()
-  await db?.end()
-  await intakeDb?.end()
-  await owner?.end()
-  const admin = connect(process.env.TEST_DATABASE_URL!)
-  await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
-  await admin.end()
-})
+const it = stack()
+const { siteKey } = it
 
 test('first owner, nodes, a broken one, a run, stop a run, and it is in the record', async ({ page }) => {
   await virtualPasskeys(page)
@@ -54,7 +13,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   expect(answer!.headers()['content-security-policy']).toContain("default-src 'none'")
   await expect(page.getByText('Nobody has an account yet')).toBeVisible()
 
-  await page.goto(`/setup#token=${await makeLink(owner)}`)
+  await page.goto(`/setup#token=${await makeLink(it.owner)}`)
   await page.getByLabel('Your name').fill('Sam Rivers')
   await page.getByRole('button', { name: 'Make a passkey' }).click()
   await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible()
@@ -108,7 +67,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   const { runs } = await page.evaluate(async () => (await fetch('/api/nodes/harbor-books-main/runs?status=running')).json()) as { runs: { id: string }[] }
   await page.goto(`/nodes/harbor-books-main/runs/${runs[0]!.id}`)
   // Five changes a moment ago, so this one needs the passkey
-  await owner.query(`INSERT INTO actions (id, person_id, node_id, request, shown, risky, loosens, state, expires_at, confirmed_at)
+  await it.owner.query(`INSERT INTO actions (id, person_id, node_id, request, shown, risky, loosens, state, expires_at, confirmed_at)
     SELECT 'made-up-' || i, p.id, 'harbor-books-main', '{"type": "tool.set"}', '{}', false, false, 'done', now(), now() FROM people p, generate_series(1, 5) i`)
   await page.getByRole('button', { name: 'Stop this run' }).click()
   const dialog = page.getByRole('dialog', { name: 'Stop this run' })
@@ -125,7 +84,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   expect(check).toMatchObject({ ok: true })
 
   // On another call: pause one agent, and resume it. Both are in the node's changes, the record and the call's history
-  await owner.query(`UPDATE actions SET confirmed_at = confirmed_at - interval '1 hour'`)
+  await it.owner.query(`UPDATE actions SET confirmed_at = confirmed_at - interval '1 hour'`)
   await page.goto('/clients/harbor-books')
   await page.getByRole('button', { name: 'Start a call' }).click()
   await page.getByRole('button', { name: 'Start the call' }).click()
@@ -181,7 +140,7 @@ test('a request comes in from the site, and becomes a client, a setup and a node
   for (const answer of [await site.request(customer.newCustomer()), await site.payment(customer.payment('paid')), await site.request(request)]) expect(answer.status).toBe(201)
 
   await virtualPasskeys(page)
-  await page.goto(`/setup#token=${await makeLink(owner, 'Sam Rivers')}`)
+  await page.goto(`/setup#token=${await makeLink(it.owner, 'Sam Rivers')}`)
   await page.getByRole('button', { name: 'Make a passkey' }).click()
   await page.getByRole('link', { name: 'Requests', exact: true }).click()
   await page.getByRole('row', { name: /Wants a node/ }).getByRole('link').click()

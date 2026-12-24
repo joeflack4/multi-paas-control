@@ -36,7 +36,7 @@ export function PublicKeys({ keys, may, add, retire }: {
         </ul>
       ) : <p className="empty">No key yet, so nothing is believed.</p>}
       {may ? (
-        <form className="filters" onSubmit={submit} noValidate>
+        <form autoComplete="off" className="filters" onSubmit={submit} noValidate>
           <label><span>Key id (kid)</span><input value={kid} onChange={(e) => setKid(e.target.value)} autoComplete="off" /></label>
           <label className="grow"><span>Public key</span><input value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" /></label>
           <button type="submit">Add this key</button>
