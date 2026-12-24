@@ -8,11 +8,11 @@ export const ROLE_ORDER: Role[] = ['viewer', 'helper', 'owner']
 
 /**
  * 401 signed_out. 403 not_allowed, passkey_needed. 404 not_found, unsupported. 409 changed (look again), expired (preview again), switched_off,
- * changes_off, text_off. 422 invalid. 429 too_many. 502 unreachable (nothing was sent, or it was only a question), bad_answer.
+ * changes_off, text_off, decisions_off. 422 invalid. 429 too_many. 502 unreachable (nothing was sent, or it was only a question), bad_answer.
  * A confirm whose request was sent and got no clear answer is never an error: it's an ActionResult with `unsure`.
  */
 export const Code = z.enum(['signed_out', 'not_allowed', 'passkey_needed', 'not_found', 'unsupported', 'changed', 'expired', 'switched_off',
-  'changes_off', 'text_off', 'invalid', 'too_many', 'unreachable', 'bad_answer', 'failed'])
+  'changes_off', 'text_off', 'decisions_off', 'invalid', 'too_many', 'unreachable', 'bad_answer', 'failed'])
 export interface ApiError { error: string; code: z.infer<typeof Code>; fields?: string[] }
 
 /** GET /api/session. `setup`: nobody has an account yet, so a one-time setup link is needed. */

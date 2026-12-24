@@ -119,3 +119,11 @@ They would work for a low-risk client, but they save little: the app already run
 - The number of public addresses AWS would bill: I assumed 3 when quiet, 4 when busy.
 - How long the MultiPaaS image takes to start. Not measured.
 - Setup times are my estimates, not measured. Nothing here was tested by deploying it.
+
+## Where Control itself runs
+
+Not decided, and nothing is set up. My advice, to check when the time comes:
+- **Its own project** in the business organization, apart from every client's. Its database holds contacts, notes and the keys to every node.
+- **Two parts:** the part that takes in signed messages from nodes and the site is open to the internet. The part for people sits behind Google's sign-in gate ([Identity-Aware Proxy](https://cloud.google.com/iap/docs/concepts-overview)), so a stranger never reaches the app's own sign-in.
+- **Node keys in [Cloud KMS](https://cloud.google.com/kms/docs/algorithms)**, which signs with Ed25519 and doesn't give the key out.
+- It costs about as much as one quiet node.

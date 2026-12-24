@@ -48,13 +48,14 @@ Then, in this order: `switched_off`, `unsupported`, then `changes_off` or `text_
 
 ## What the client allows
 
-Set at the node by the client: `connection` is `full`, `read` or `off`, and `text` is `true` or `false`. A node starts as its deployment says (`AGENTS_CONTROL_CONNECTION`), and that is `off` if nothing is said. `text` starts as `false`. After that, only an owner at the client changes it, in the node's own dashboard.
+Set at the node by the client: `connection` is `full`, `read` or `off`, and two more switches, `text` and `decisions`, each `true` or `false`. `text_until`, if the node has it, is when `text` goes off again by itself. A node starts as its deployment says (`AGENTS_CONTROL_CONNECTION`), and that is `off` if nothing is said. `text` and `decisions` start as `false`. After that, only an owner at the client changes it, in the node's own dashboard.
 
 | State | Answer |
 |---|---|
 | `off` | Every address: 403 `switched_off`, with `since`. Nothing else is told |
 | `read` | Changes: 403 `changes_off` |
 | `text: false` | Text: 403 `text_off` |
+| `decisions: false` | Approving or refusing a run: 403 `decisions_off`. It's the client's business decision, such as a refund |
 
 ## Errors
 
@@ -63,7 +64,7 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 | Status | `code` | |
 |---|---|---|
 | 401 | `wrong_pass` | |
-| 403 | `switched_off`, `changes_off`, `text_off` | The client's choice |
+| 403 | `switched_off`, `changes_off`, `text_off`, `decisions_off` | The client's choice |
 | 404 | `not_found` | |
 | 404 | `unsupported` | This node's version doesn't have it. Control hides the button |
 | 409 | `changed` | The state isn't what `expected` said |
@@ -79,12 +80,12 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 
 | Address | Gives |
 |---|---|
-| `GET /status` | Everything for the list and the top of the page, in one answer: version, services with health, connection, `can` (what this version supports), pauses, counts, cost today and limits |
+| `GET /status` | Everything for the list and the top of the page, in one answer: version, services with health, connection, `can` (what this version supports), pauses, counts, cost today and limits. Also, if the node counts them: `last_run_at`, and `app_refused_24h`, the requests of the client's app that it refused (`wrong_key`, `too_many`, `invalid`) |
 | `GET /agents` | Agents, versions, pauses, and each tool with `file_mode` and `mode` (what holds now) |
 | `GET /limits` | Each limit: `value`, `file_value`, `ceiling`, and use now |
-| `GET /runs` | Short lines, newest first. Filters: `status`, `agent`, `org`, `reason_code`, `since` (inclusive), `until` (not inclusive), `limit` (50, at most 100), `cursor`. An unknown filter: 422 |
+| `GET /runs` | Short lines, newest first. Filters: `status`, `agent`, `org`, `reason_code`, `user`, `request_id`, `since` (inclusive), `until` (not inclusive), `limit` (50, at most 100), `cursor`. An unknown filter: 422 |
 | `GET /runs/{id}` | One run with its steps, **without text** |
-| `GET /metrics?from&to&bucket=hour\|day` | Runs by status, cost, tokens, time taken, tool failures |
+| `GET /metrics?from&to&bucket=hour\|day` | Runs by status, cost, tokens, time taken, tool failures, and `unconfirmed`: done, but the app's own check didn't agree |
 | `GET /changes?cursor` | What changed at the node, newest first: started, version, limits, tools, pauses, connection. With who |
 | `GET /check` | The node tests itself: database, model provider (without a paid call), the app's tools address, clock |
 
@@ -154,4 +155,5 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 - Control can't resume a pause that the client made.
 - An `action_id` used again for something else is refused. Errors aren't remembered.
 - Said clearly: the order of refusals, UTC days, defaults for `GET /runs`, what refused runs look like.
+- After a fresh look, 2026-12-24: the `decisions` switch, `text_until`, finding runs by `user` and `request_id`, `last_run_at`, `app_refused_24h` and `unconfirmed`. All may be missing at a node, and missing means no or not known.
 - Agreed with the MultiPaaS session: a pause stops working runs before their next step, and a node's connection is off unless its deployment says otherwise.

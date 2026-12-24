@@ -25,14 +25,21 @@ A client says "the assistant is broken". The page of one node answers these from
 | Question | Shown |
 |---|---|
 | Is it up? | Health of each service, when it was last seen, and "Check now" |
+| Does the client's app reach it at all? | When the last run started, and requests that the node refused: wrong key, too many, not valid. A broken app looks like a quiet, healthy node |
 | What changed? | One timeline: updates, limits, tools made stricter, pauses, connection changes |
 | Which runs failed, and why? | Failures of the last 24 hours, grouped by reason, newest first |
+| Or does it answer, but wrongly? | What is unusual against the week before: more refusals, more work that the app didn't confirm, more hand-overs, slower. Most complaints about an assistant are this, not a failure |
+| Which run does the client mean? | They name a user and a time, not a run. Find by user, request id and time, shown in the client's time zone |
 | What waits for a person? | Runs waiting for approval, and for how long |
 | Is it a limit? | Today's cost against the limits, runs a minute |
 | What can I do now? | Buttons for safe actions. Each says what will happen before it does |
 | What do I tell them? | A summary without message text, ready to copy |
 
 **"Find the fault"** runs a set of checks at once and lists what it found, worst first, each with the next step.
+
+**Joe may be sharing his screen.** A call view shows one client only: no other client's name, node or alert appears anywhere while it's on.
+
+**Without text, Joe can't see what the assistant said.** If that's needed, the page gives him the words to ask the client to allow it at their node, and notices when they have.
 
 ## What we take from other tools
 
@@ -57,7 +64,7 @@ A client says "the assistant is broken". The page of one node answers these from
 
 ## Data
 
-Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients`, `contacts`, `notes`, `calls`, `nodes`, `node_keys`, `node_snapshots` (the last answer of each node), `node_events`, `actions` (what was shown and confirmed), `record`, `alerts`, `incidents`, `site_requests`, `setups`, `setup_steps`, `changes`.
+Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their time zone), `contacts`, `notes`, `calls`, `nodes`, `node_keys`, `node_snapshots` (the last answer of each node), `node_events`, `actions` (what was shown and confirmed), `record`, `alerts`, `incidents`, `site_requests`, `setups`, `setup_steps`, `changes`.
 
 **Control never stores message text.** It passes through to the page and is gone.
 
@@ -88,6 +95,16 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients`, `contacts`, 
 | Something from a node or the site attacks the app | Checked against a schema, size limits, shown as text only |
 | A node address points inside our network | HTTPS only, no private addresses, no redirects. Local addresses only in development |
 
+**What the client's switch does, honestly:** it stops this app, and anyone who breaks into it. It doesn't stop the host: whoever runs the node's cloud project can still reach its database. Say it that way to clients. A client who wants more runs the node in their own account.
+
+**More rules**
+- **One client's assistants can be stopped by a helper. Everyone's can't.** What touches a whole node (pause all, a limit) asks for the passkey again. Many changes in a short time, across nodes, do too.
+- **Approving for a client is off unless the client allows it at the node,** like text. A refund is their business decision.
+- **Nothing that a customer typed becomes an id, a file name, a command or a workflow input.** Joe chooses each node's id himself.
+- **Updates:** Control opens a pull request that changes a client's file. Joe merges it on GitHub, with his sign-in there. Control can't merge or deploy.
+- **Online:** node keys live in a key service that signs and never gives the key out, so a break-in can sign only while it lasts, and each signing is logged outside the app.
+- **No language model in Control,** so text from a node can't steer anything. The summary for a client is made from counts and codes.
+
 **Writes:** everything that reaches a node, a key, a person's rights or hosting takes the two steps. Notes, contacts and calls are saved at once, and are in the record too.
 
 **Online later:** the addresses that nodes and the site send to are open to the internet, and the rest needn't be. So the app can start in two parts from one codebase: `intake` (only takes in signed messages, with a database user that can do nothing else) and `app` (for people, behind another gate).
@@ -95,7 +112,8 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients`, `contacts`, 
 ## Where it runs
 
 - **Now:** on Joe's computer, with a local Postgres and made-up nodes.
-- **Later:** [hosting.md](hosting.md) compares ways to host client nodes. Control should run apart from every client's node.
+- **Later:** [hosting.md](hosting.md) compares ways to host client nodes, and says where Control itself should run.
+- **Until it's online, Control is a tool for calls, not a watchman.** Nodes can't send events to a laptop, and nothing looks at them while it's shut. Alerts become real only with the online part and a message to Joe's phone.
 
 ## Stack
 
@@ -111,12 +129,14 @@ TypeScript everywhere. Express, Postgres with plain SQL, zod for every input. Re
 1. **One thin slice:** sign in, list nodes, open one, see a run, stop it, see that in the record.
 2. **The call:** overview, failures by reason, find the fault, agents and tools, limits, summary for the client.
 3. **Clients:** contacts, notes, calls, open problems.
-4. **Alerts and incidents,** from node events.
-5. **Requests and setups.**
-6. **Changes:** update or go back, with the difference shown first.
+4. **A first security look at the core,** before more is built on it.
+5. **Requests and setups:** what Joe needs to take a client quickly.
+6. The real node side, once it's ready in MultiPaaS.
 7. **A break-in test** by someone who didn't build it.
-8. The real node side, once it's ready in MultiPaaS.
-9. Online, after Joe's OK.
+8. Online, after Joe's OK. Then **alerts,** with a message to his phone.
+9. **Changes:** update or go back, with the difference shown first. Waits for client files and the deploy workflow in MultiPaaS.
+
+Left for later on purpose, because one person with ten clients doesn't need them yet: a page for incidents (calls and alerts cover it), helpers and their roles beyond what the server already enforces, comparing one client's node with another's.
 
 ## Defaults we chose
 

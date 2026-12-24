@@ -20,7 +20,10 @@ export const ConnectionMode = z.enum(['full', 'read', 'off'])
 export const Health = z.enum(['healthy', 'unhealthy', 'unknown'])
 export const Can = z.enum(['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events'])
 
-export const Connection = z.object({ mode: ConnectionMode, text: z.boolean(), since: at.nullable(), by: name.nullable() })
+/** `decisions`: may Control approve or refuse a run? Missing means no. `text_until`: when `text` goes off by itself. */
+export const Connection = z.object({
+  mode: ConnectionMode, text: z.boolean(), decisions: z.boolean().optional(), text_until: at.nullish(), since: at.nullable(), by: name.nullable(),
+})
 
 /** Who did something: a person or program at the client, somebody in Control, or the node itself. */
 export const Via = z.enum(['client', 'control', 'node'])
@@ -38,7 +41,9 @@ export const Status = z.object({
   connection: Connection,
   can: z.array(z.string().max(40)).max(60),
   pauses: z.array(Pause).max(100),
-  counts: z.object({ running: count, waiting: count, runs_24h: count, failed_24h: count, oldest_waiting_at: at.nullable() }),
+  counts: z.object({ running: count, waiting: count, runs_24h: count, failed_24h: count, oldest_waiting_at: at.nullable(), last_run_at: at.nullish() }),
+  /** Requests of the client's app that the node refused. Missing: the node doesn't count them. */
+  app_refused_24h: z.object({ wrong_key: count, too_many: count, invalid: count }).nullish(),
   today: z.object({ usd, usd_limit: usd }),
   model: name,
 })
@@ -85,7 +90,7 @@ export const Metrics = z.object({
   bucket: z.enum(['hour', 'day']),
   points: z.array(z.object({
     at, done: count, /** Those of `done` with the outcome `refused` */ refused: count, failed: count, stopped: count, cost_usd: usd, tokens_in: count, tokens_out: count,
-    seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count,
+    seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count, unconfirmed: count.optional(),
   })).max(800),
 })
 
@@ -111,7 +116,7 @@ export const Bodies = {
 export const Done = z.object({ ok: z.literal(true), action_id: actionId, result: z.record(z.string(), z.unknown()) })
 
 export const ErrorCode = z.enum([
-  'wrong_pass', 'switched_off', 'changes_off', 'text_off', 'not_found', 'unsupported', 'changed', 'maybe_done',
+  'wrong_pass', 'switched_off', 'changes_off', 'text_off', 'decisions_off', 'not_found', 'unsupported', 'changed', 'maybe_done',
   'looser', 'above_ceiling', 'invalid', 'too_many', 'wrong_state', 'paused', 'paused_by_client', 'node_fault',
 ])
 export const NodeError = z.object({ error: words, code: z.string().max(40), since: at.nullish() })
