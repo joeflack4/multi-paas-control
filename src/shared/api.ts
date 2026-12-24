@@ -1,6 +1,7 @@
 /** What the pages and Control's own server say to each other. All under /api, JSON. Errors are `ApiError`. */
 import { z } from 'zod'
 import type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status } from './node-protocol.ts'
+import type { SiteRequest, SiteRequestState } from './site-contract.ts'
 
 export const Role = z.enum(['viewer', 'helper', 'owner'])
 export type Role = z.infer<typeof Role>
@@ -44,6 +45,7 @@ export interface NodeLine {
   seen_at: string | null; tried_at: string | null // When it last answered, and when Control last tried
   switched_off_since: string | null
   time_zone: string | null // The client's, such as "Europe/Berlin". Null if not known
+  hint?: NodeHint | null
 }
 // GET  /api/nodes                -> {nodes: NodeLine[]}         Never wakes a node
 // GET  /api/nodes/:node          -> NodeLine                    Never wakes a node
@@ -155,6 +157,7 @@ export interface Home {
   nodes: NodeLine[] // Not healthy. Runs that wait for a person are in their last answers
   waiting: NodeLine[] // With runs that wait for a person, as last answered
   calls: Call[] // Started in the last 7 days, newest first
+  requests: SiteRequestLine[] | null // From the public site, that nobody looked at yet. Null in the call view
 }
 // GET  /api/home -> Home                                   Never asks a node
 // GET  /api/clients -> {clients: ClientLine[]}             GET /api/clients/:client -> ClientDetail
@@ -166,3 +169,80 @@ export interface Home {
 // GET  /api/calls/current -> {call: Call | null}           Helper: POST /api/calls/current/notes {call_id, notes}
 // Helper: POST /api/calls/current/end {call_id, notes, outcome, left_to_do, add_problem}
 // POST /api/clients/:client/call-view {}                   POST /api/call-view/leave {}. In the view, anything not about its client is 404 or 403 `call_view`
+
+// --- Requests from the public site, events from nodes, and setups
+
+export type SiteState = SiteRequestState['state']
+
+/** What the node said by itself after its last answer. Only a hint: the next answer wins. */
+export interface NodeHint { at: string; type: string; what: string }
+export interface NodeEventLine { n: number; id: string; at: string; received_at: string; type: string; what: string; data: Record<string, string | number | boolean | null> }
+// GET /api/nodes/:node/events?type&since&limit&before -> {events: NodeEventLine[], next: number | null, hint: NodeHint | null}, newest first. Never wakes a node.
+// `at` is the node's own time, but never later than when the event came
+
+/** The contents of a request, its payments and everything else a customer typed: shown as plain text only. */
+export interface SitePaymentLine { event_id: string | null; at: string; plan: string | null; payment: SiteRequest['payment'] } // No event_id: it came with a request
+export interface SiteRequestLine {
+  request_id: string; kind: SiteRequest['kind']; company: string | null; contact_name: string | null; contact_email: string; contact_email_verified: boolean
+  plan: string | null; sensitive_data: NonNullable<SiteRequest['node']>['sensitive_data'] | null
+  payment: SiteRequest['payment'] // How it stands now: the newest word about this customer
+  state: SiteState; received_at: string; updated_at: string
+  client: { id: string; name: string } | null
+  deleted_at: string | null // When it will be deleted, unless its customer becomes a client
+}
+export interface SiteRequestFull extends SiteRequestLine {
+  contents: SiteRequest; message: string; node_url: string | null; payments: SitePaymentLine[]; setup_id: string | null
+}
+export interface ClientName { id: string; name: string }
+export interface PublicKeyLine { kid: string; public_key: string; created_at: string; retired_at: string | null }
+// GET  /api/requests?client                          -> {requests: SiteRequestLine[]}
+// GET  /api/requests/:request                        -> SiteRequestFull
+// POST /api/requests/:request/answer {state, message, node_url} -> SiteRequestFull      What the customer sees. Owners
+// POST /api/requests/:request/client {client_id, name | null}   -> SiteRequestFull      With a name: a new client. Owners
+// GET  /api/clients/:client/payments                 -> {payments: SitePaymentLine[]}   Newest first
+// GET  /api/site-keys                                -> {keys: PublicKeyLine[]}
+
+export const Agreed = z.strictObject({ connection: z.enum(['full', 'read', 'off']), database: z.enum(['neon', 'cloudsql']) })
+export type Agreed = z.infer<typeof Agreed>
+/** you: a person. control: Control does it. later: by hand for now, can be automated. */
+export type StepWho = 'you' | 'control' | 'later'
+export interface SetupStep {
+  step: string; title: string; about: string; who: StepWho
+  waits_for: string[] // Titles of steps that aren't done
+  may_skip: boolean
+  state: 'open' | 'done' | 'skipped'; note: string; done_at: string | null; done_by: string | null
+}
+export interface SetupLine extends Agreed {
+  id: string; client: ClientName; request_id: string | null; node_id: string | null
+  created_at: string; created_by: string; finished_at: string | null; done: number; steps_total: number; next: string | null
+}
+export interface Setup extends SetupLine {
+  steps: SetupStep[]
+  node: { label: string; base_url: string } | null
+  settings: { name: string; value: string }[] | null // For the node's deployment. Nothing secret
+  file: string // The client's file, as text to copy
+  event_keys: PublicKeyLine[]
+}
+export interface SetupFinding { ok: boolean; words: string }
+// GET  /api/setups                                   -> {setups: SetupLine[], clients: ClientName[]}
+// POST /api/setups {client_id, request_id | null, connection, database} -> Setup
+// GET  /api/setups/:setup                            -> Setup
+// POST /api/setups/:setup/agreed Agreed              -> Setup
+// POST /api/setups/:setup/steps/:step {state?, note?} -> Setup          Not for the steps that Control does
+// POST /api/setups/:setup/check {step: 'contact' | 'last'} -> {findings: SetupFinding[], setup: Setup}      Asks the node
+
+const newId = z.string().regex(/^[a-z0-9][a-z0-9-]{1,59}$/)
+const typed = z.string().trim().min(1).max(60).regex(/^[^\p{Cc}\p{Cs}\p{Zl}\p{Zp}]*$/u)
+const kid = z.string().regex(/^[\w.-]{1,64}$/)
+const publicKey = z.string().regex(/^[\w-]{43}$/)
+export const ClientId = newId
+/** Two-step actions that Control does itself, without asking a node. Through the same routes as ActionRequest. Owners, with the passkey. */
+export const LocalAction = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('node.create'), setup_id: z.string(), node_id: newId, label: typed, environment: z.enum(['production', 'test']), base_url: z.string().min(1).max(300), region: typed.nullable() }),
+  z.strictObject({ type: z.literal('event_key.add'), node_id: z.string(), kid, public_key: publicKey }),
+  z.strictObject({ type: z.literal('event_key.retire'), node_id: z.string(), kid }),
+  z.strictObject({ type: z.literal('site_key.add'), kid, public_key: publicKey }),
+  z.strictObject({ type: z.literal('site_key.retire'), kid }),
+])
+export type LocalAction = z.infer<typeof LocalAction>
+export type AnyAction = ActionRequest | LocalAction

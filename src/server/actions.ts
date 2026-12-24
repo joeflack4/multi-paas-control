@@ -1,10 +1,11 @@
 /** Two steps for every change at a node. Preview reads and shows. Confirm runs once, for the same person, within 5 minutes. */
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { ActionRequest, type ActionPreview, type ActionResult, type Person } from '../shared/api.ts'
+import { ActionRequest, LocalAction, type ActionPreview, type ActionResult, type AnyAction, type Person } from '../shared/api.ts'
 import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, type Status } from '../shared/node-protocol.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
+import { doLocal, isLocal, planLocal, type LocalShown } from './local-actions.ts'
 import type { NodeClient } from './node-client.ts'
 import { aboutNode, getNode, keepAnswer, problem, problemWords, read, readStatus, runId, type NodeRow } from './nodes.ts'
 import { addLine } from './record.ts'
@@ -190,7 +191,8 @@ function toNode(action: ActionRequest, action_id: string, expected: unknown): { 
 }
 
 /** For the record: which thing it was about. */
-function about(action: ActionRequest, shown: Plan) {
+function about(action: AnyAction, shown: Plan | LocalShown) {
+  if (isLocal(action)) return (shown as LocalShown).what
   const change = shown.before && shown.after ? ` (${shown.before} → ${shown.after})` : ''
   switch (action.type) {
     case 'run.stop': case 'run.decide': case 'run.retry': return `${shown.title}: ${action.run_id}${change}`
@@ -205,7 +207,7 @@ function plain(result: Record<string, unknown>) {
 }
 
 interface ActionRow {
-  id: string; person_id: string; node_id: string; request: ActionRequest; shown: Plan; expected: string | number | null
+  id: string; person_id: string; node_id: string | null; request: AnyAction; shown: Plan | LocalShown; expected: string | number | null
   risky: boolean; loosens: boolean; state: string; expired: boolean
 }
 /** For a second confirm: how the first one ended. Not an error, as something may have been done. */
@@ -229,21 +231,43 @@ export async function settleActions(db: Db) {
   const { rows } = await db.query<ActionRow & { reason: string; person_name: string }>(
     `SELECT a.*, p.name AS person_name FROM actions a JOIN people p ON p.id = a.person_id WHERE a.state = 'running' AND a.confirmed_at < now() - interval '2 minutes'`)
   for (const row of rows) {
-    const node = await getNode(db, row.node_id)
+    const node = row.node_id ? await getNode(db, row.node_id) : undefined
     await finish(db, row.id, 'unsure', { person: { id: row.person_id, name: row.person_name }, what: about(row.request, row.shown), node, reason: row.reason, action_id: row.id })
   }
 }
 
-async function recent(db: Client, person: Person, type: ActionRequest['type']): Promise<Recent> {
+async function recent(db: Client, person: Person, type: AnyAction['type']): Promise<Recent> {
   const { rows: [row] } = await db.query<Recent>(
     `SELECT count(*)::int AS changes, (count(DISTINCT node_id) FILTER (WHERE request->>'type' = $2))::int AS nodes
      FROM actions WHERE person_id = $1 AND confirmed_at > now() - interval '10 minutes'`, [person.id, type])
   return row!
 }
 
+interface New { action: AnyAction; person: Person; node_id: string | null; shown: Omit<Plan, 'risky'>; expected?: unknown; risky: boolean; loosens: boolean }
+/** Keeps what the person sees, for the confirmation. */
+async function keep(db: Db, { action, person, node_id, shown, expected, risky, loosens }: New): Promise<ActionPreview> {
+  const id = randomBytes(16).toString('hex')
+  const { rows: [row] } = await db.query<{ expires_at: Date }>(
+    `INSERT INTO actions (id, person_id, node_id, request, shown, expected, risky, loosens, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes') RETURNING expires_at`,
+    [id, person.id, node_id, action, shown, expected === undefined ? null : JSON.stringify(expected), risky, loosens])
+  const why = passkeyWhy(action, risky, await recent(db, person, action.type))
+  return {
+    id, title: shown.title, effects: shown.effects, before: shown.before ?? null, after: shown.after ?? null, warnings: shown.warnings ?? [],
+    passkey: why !== null, passkey_why: why, expires_at: row!.expires_at.toISOString(),
+  }
+}
+
 export function actionRoutes(ask: NodeClient) {
   return [
-    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: ActionRequest }), async ({ db, person, note }, { action }): Promise<ActionPreview> => {
+    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: z.union([ActionRequest, LocalAction]) }), async ({ db, config, person, note }, { action }): Promise<ActionPreview> => {
+      if (isLocal(action)) {
+        if (!mayDo(action.type, false, person)) {
+          await note({ person, kind: 'action.refused', what: `Not allowed for this person: ${action.type}` })
+          throw new Refused(403, 'not_allowed', 'You may not do this')
+        }
+        const { node, shown } = await planLocal(db, config, action)
+        return keep(db, { action, person, node_id: node?.id ?? null, shown, risky: true, loosens: false })
+      }
       const node = await getNode(db, action.node_id)
       const refuse = async () => {
         await note({ person, kind: 'action.refused', what: `Not allowed for this person: ${action.type}`, node })
@@ -253,26 +277,18 @@ export function actionRoutes(ask: NodeClient) {
       if (!mayDo(action.type, false, person)) throw await refuse()
       const { risky, loosens = false, expected, ...shown } = await plan(db, ask, node, person, action)
       if (!mayDo(action.type, loosens, person)) throw await refuse()
-      const id = randomBytes(16).toString('hex')
-      toNode(action, id, expected) // Fails now rather than after the confirmation
-      const { rows: [row] } = await db.query<{ expires_at: Date }>(
-        `INSERT INTO actions (id, person_id, node_id, request, shown, expected, risky, loosens, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes') RETURNING expires_at`,
-        [id, person.id, node.id, action, shown, expected === undefined ? null : JSON.stringify(expected), risky, loosens])
-      const why = passkeyWhy(action, risky, await recent(db, person, action.type))
-      return {
-        id, title: shown.title, effects: shown.effects, before: shown.before ?? null, after: shown.after ?? null, warnings: shown.warnings ?? [],
-        passkey: why !== null, passkey_why: why, expires_at: row!.expires_at.toISOString(),
-      }
+      toNode(action, '0'.repeat(32), expected) // Fails now rather than after the confirmation
+      return keep(db, { action, person, node_id: node.id, shown, expected, risky, loosens })
     }),
 
     // Open to every role, because the rights for this action are checked inside: a refusal is on record
-    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, person, session, note }, input): Promise<ActionResult> => {
+    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, config, person, session, note }, input): Promise<ActionResult> => {
       const begun = await tx(db, async (client) => {
         // One confirm at a time for each person, so that many at once are counted too
         await client.query('SELECT pg_advisory_xact_lock(4301, hashtext($1))', [person.id])
         const { rows: [row] } = await client.query<ActionRow>('SELECT *, expires_at <= now() AS expired FROM actions WHERE id = $1 FOR UPDATE', [input.id])
         if (!row) return no('not_found', 'There is no such action', 404)
-        const node = await getNode(client, row.node_id)
+        const node = row.node_id ? await getNode(client, row.node_id) : undefined
         const line = { person, what: about(row.request, row.shown), node, reason: input.reason, action_id: row.id }
         if (row.person_id !== person.id) {
           await note({ ...line, kind: 'action.refused', what: `Tried to confirm somebody else's action. ${line.what}` }, client)
@@ -287,17 +303,25 @@ export function actionRoutes(ask: NodeClient) {
         }
         const why = passkeyWhy(row.request, row.risky, await recent(client, person, row.request.type))
         if (why && !(await takePasskeyUse(client, session.hash, { action: row.id }))) return no('passkey_needed', why, 403)
+        if (isLocal(row.request)) {
+          // All in this transaction: done and on record, or neither
+          const done = await doLocal(client, config, row.request, row.shown as LocalShown, person)
+          await client.query(`UPDATE actions SET state = 'done', reason = $2, confirmed_at = now(), finished_at = now() WHERE id = $1`, [row.id, input.reason])
+          await addLine(client, { ...line, node: done.node ?? node, kind: 'action.confirmed', outcome: 'ok' })
+          return { id: row.id, state: 'done' as const, message: done.message, result: null }
+        }
+        if (!node) return no('not_found', 'There is no such node', 404)
         await client.query(`UPDATE actions SET state = 'running', reason = $2, confirmed_at = now() WHERE id = $1`, [row.id, input.reason])
         await addLine(client, { ...line, kind: 'action.confirmed', outcome: 'started' })
-        return { row, node, line }
+        return { row, request: row.request, node, line }
       })
       if (begun instanceof Refused) throw begun
       if (!('node' in begun)) return begun
 
-      const { row, node, line } = begun
+      const { row, request, node, line } = begun
       let answer
       try {
-        answer = await ask({ node, person, use: 'change', reason: input.reason, schema: Done, ...toNode(row.request, row.id, row.expected ?? undefined) })
+        answer = await ask({ node, person, use: 'change', reason: input.reason, schema: Done, ...toNode(request, row.id, row.expected ?? undefined) })
       } catch (error) {
         // Fails before anything is sent, such as when the node's key can't be read
         await finish(db, row.id, 'failed', line)

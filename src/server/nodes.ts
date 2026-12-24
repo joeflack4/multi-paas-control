@@ -1,9 +1,10 @@
 /** Routes about nodes. The list and one node come from the database. The rest asks the node. */
 import { z } from 'zod'
-import type { NodeLine } from '../shared/api.ts'
+import type { NodeHint, NodeLine } from '../shared/api.ts'
 import { Agents, Changes, Check, Limits, Metrics, Run, RunStatus, Runs, RunText, Status } from '../shared/node-protocol.ts'
 import type { Client, Db } from './db.ts'
 import { noteOnCall } from './calls.ts'
+import { hints } from './events.ts'
 import { Refused, route } from './http.ts'
 import type { NodeAnswer, NodeClient, NodeProblem } from './node-client.ts'
 import { nodeState } from './node-state.ts'
@@ -25,7 +26,7 @@ export async function getNode(db: Client, id: string): Promise<NodeRow> {
   return row
 }
 
-function toLine(row: NodeRow): NodeLine {
+function toLine(row: NodeRow, hint?: NodeHint): NodeLine {
   // Checked again: an older Control may have kept another shape
   const status = row.problem === 'switched_off' ? null : Status.safeParse(row.status).data ?? null
   const iso = (date: Date | null) => date?.toISOString() ?? null
@@ -33,13 +34,16 @@ function toLine(row: NodeRow): NodeLine {
     id: row.id, client_id: row.client_id, client_name: row.client_name, time_zone: row.time_zone, label: row.label, environment: row.environment,
     host: new URL(row.base_url).host, region: row.region, database: row.database,
     ...nodeState({ ...row, status }), status, seen_at: iso(row.seen_at), tried_at: iso(row.tried_at), switched_off_since: iso(row.switched_off_since),
+    hint: hint ?? null,
   }
 }
+const withHint = async (db: Client, id: string) => toLine(await getNode(db, id), (await hints(db, id)).get(id))
 
 /** The list, from the database. Never wakes a node. */
 export async function listNodes(db: Client, client: string | null): Promise<NodeLine[]> {
   const { rows } = await db.query<NodeRow>(`${SELECT} WHERE $1::text IS NULL OR n.client_id = $1 ORDER BY c.name, n.label, n.id`, [client])
-  return rows.map(toLine)
+  const said = await hints(db)
+  return rows.map((row) => toLine(row, said.get(row.id)))
 }
 
 /**
@@ -127,12 +131,12 @@ export function nodeRoutes(ask: NodeClient) {
   const one = z.strictObject({ node: id })
   return [
     route('get', '/api/nodes', viewer, z.strictObject({}), async ({ db, only }) => ({ nodes: await listNodes(db, only) })),
-    route('get', '/api/nodes/:node', viewer, one, async ({ db }, input) => toLine(await getNode(db, input.node))),
+    route('get', '/api/nodes/:node', viewer, one, async ({ db }, input) => withHint(db, input.node)),
     route('post', '/api/nodes/:node/refresh', viewer, one, async ({ db, person }, input) => {
       const node = await getNode(db, input.node)
       await noteOnCall(db, person, node, 'Asked the node how it is')
       await readStatus(db, ask, node, person)
-      return toLine(await getNode(db, input.node))
+      return withHint(db, input.node)
     }),
 
     route('get', '/api/nodes/:node/runs', viewer, z.strictObject({
