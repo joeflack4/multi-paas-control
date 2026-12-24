@@ -88,6 +88,7 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and two 
 | `GET /runs/{id}` | One run with its steps, **without text** |
 | `GET /metrics?from&to&bucket=hour\|day` | Runs by status, cost, tokens, time taken, tool failures, and `unconfirmed`: done, but the app's own check didn't agree |
 | `GET /changes?cursor` | What changed at the node, newest first: started, version, limits, tools, pauses, connection. With who |
+| `GET /view` | What the client's own people see in their node's dashboard: `parts`, each with `id`, `name`, `shown` (what holds) and `file_shown` (what the deployment says), and who changed it last. In `can` as `view` |
 | `GET /check` | The node tests itself: database, model provider (without a paid call), the app's tools address, clock |
 
 **Without text** means: `message`, `answer`, the model's words, tool arguments and results, evidence details, and a run's own `reason` are left out. The reason that a person writes for a pause or a change isn't text in this sense, and is shown. In their place is their length, such as `"message_chars": 212`. What stays: ids, tool names, statuses, rules, times, tokens, cost and `reason_code`.
@@ -114,6 +115,7 @@ Every body has `action_id` (made by Control). Sending the same one again with th
 | `POST /runs/{id}/retry` | Starts a new run from the same message, only if the old one `failed` or was `stopped` and no change was made or may have been made. Gives the new run's id |
 | `POST /pause`, `POST /resume` | `agent`, or `null` for all. Working runs stop before their next step. A new run is made and ends at once. Both are `stopped` with the `reason_code` `paused`. Waiting ones keep waiting, and a decision gets 409 `paused`. **Control can resume only what Control paused** |
 | `PUT /agents/{agent}/tools/{tool}` | `mode`: `ask`, `off`, or `null` for what the file says. `expected` |
+| `PUT /view` | `parts`: ids to `true`, `false`, or `null` for what the file says. Only the named parts change, all or none. `expected`: the same ids, with the `shown` that the person saw. Other ids in the two: 422 `invalid`. The result has `parts` with what holds now. The client's people can't change this at the node |
 | `PUT /limits/{name}` | `value`, or `null` for what the file says. At most `ceiling`. `expected` |
 
 Each answers `{"ok": true, "action_id", "result": {...}}`.
@@ -157,4 +159,5 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 - An `action_id` used again for something else is refused. Errors aren't remembered.
 - Said clearly: the order of refusals, UTC days, defaults for `GET /runs`, what refused runs look like.
 - After a fresh look, 2026-12-24: the `decisions` switch, `text_until`, finding runs by `user` and `request_id`, `last_run_at`, `app_refused_24h` and `unconfirmed`. All may be missing at a node, and missing means no or not known.
+- Added on 2026-12-24, asked for by Joe: `view`, what a client sees in their own dashboard, such as cost. Nothing that Control gets is reduced by it.
 - Agreed with the MultiPaaS session: a pause stops working runs before their next step, and a node's connection is off unless its deployment says otherwise.

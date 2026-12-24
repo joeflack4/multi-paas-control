@@ -24,7 +24,7 @@ export const ReasonCode = z.enum([
 export const ToolMode = z.enum(['on', 'ask', 'off'])
 export const ConnectionMode = z.enum(['full', 'read', 'off'])
 export const Health = z.enum(['healthy', 'unhealthy', 'unknown'])
-export const Can = z.enum(['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events'])
+export const Can = z.enum(['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events', 'view'])
 
 /** `decisions`: may Control approve or refuse a run? Missing means no. `text_until`: when `text` goes off by itself. */
 export const Connection = z.object({
@@ -110,6 +110,13 @@ export const Check = z.object({
   checks: z.array(z.object({ name, ok: z.boolean().nullable(), detail: words, ms: count.nullable() })).max(50),
 })
 
+/** What the client's own people see in their node's dashboard. Joe chooses. `file_shown` is what the deployment says. */
+export const View = z.object({
+  parts: z.array(z.object({ id: name, name, shown: z.boolean(), file_shown: z.boolean() })).max(60),
+  changed_at: at.nullable(), by: name.nullable(), via: Via.nullable(),
+})
+export type View = z.infer<typeof View>
+
 const actionId = z.string().regex(/^[0-9a-f]{32}$/)
 export const Bodies = {
   stop: z.strictObject({ action_id: actionId }),
@@ -117,6 +124,8 @@ export const Bodies = {
   retry: z.strictObject({ action_id: actionId }),
   pause: z.strictObject({ action_id: actionId, agent: name.nullable() }),
   tool: z.strictObject({ action_id: actionId, mode: z.enum(['ask', 'off']).nullable(), expected: ToolMode }),
+  /** `null`: what the file says. `expected` has the same ids, with what the person saw. */
+  view: z.strictObject({ action_id: actionId, parts: z.record(name, z.boolean().nullable()), expected: z.record(name, z.boolean()) }),
   limit: z.strictObject({ action_id: actionId, value: z.number().positive().nullable(), expected: z.number() }),
 }
 export const Done = z.object({ ok: z.literal(true), action_id: actionId, result: z.record(z.string(), z.unknown()) })
