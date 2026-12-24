@@ -1,6 +1,6 @@
 /** What the pages and Control's own server say to each other. All under /api, JSON. Errors are `ApiError`. */
 import { z } from 'zod'
-import type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status } from './node-protocol.ts'
+import type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status, View } from './node-protocol.ts'
 import type { SiteRequest, SiteRequestState } from './site-contract.ts'
 
 export const Role = z.enum(['viewer', 'helper', 'owner'])
@@ -54,7 +54,7 @@ export interface NodeLine {
 // GET /api/nodes/:node/runs?status&agent&org&reason_code&user&request_id&since&until&limit&cursor -> {runs: RunLine[], next: string | null}
 // GET /api/nodes/:node/runs/:run -> Run
 // GET /api/nodes/:node/agents -> Agents        GET /api/nodes/:node/limits -> Limits
-// GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics
+// GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics      GET /api/nodes/:node/view -> View
 // GET /api/nodes/:node/changes?cursor -> {changes: Change[], next: string | null}      GET /api/nodes/:node/check -> Check
 // POST /api/nodes/:node/runs/:run/text  {reason} -> RunText     Needs may_read_text, and a passkey use for this look (403 `passkey_needed`). Is in the record
 
@@ -67,6 +67,8 @@ export const ActionRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('agent.resume'), node_id: z.string(), agent: z.string().nullable() }),
   z.strictObject({ type: z.literal('tool.set'), node_id: z.string(), agent: z.string(), tool: z.string(), mode: z.enum(['ask', 'off']).nullable() }),
   z.strictObject({ type: z.literal('limit.set'), node_id: z.string(), limit: z.string(), value: z.number().positive().nullable() }),
+  // What the client sees in their own dashboard. Only the parts that are named change. `null`: what the file says
+  z.strictObject({ type: z.literal('view.set'), node_id: z.string(), parts: z.record(z.string().min(1).max(120), z.boolean().nullable()) }),
 ])
 export type ActionRequest = z.infer<typeof ActionRequest>
 /** POST /api/actions/preview {action: ActionRequest} -> ActionPreview. Changes nothing. */
@@ -92,7 +94,7 @@ export interface RecordLine {
 /** GET /api/record/check -> are all lines unchanged? */
 export interface RecordCheck { ok: boolean; lines: number; broken_at: number | null }
 
-export type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status }
+export type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status, View }
 
 // --- The call: overview, find the fault, summary for the client
 
