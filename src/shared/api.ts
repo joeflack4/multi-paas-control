@@ -293,12 +293,16 @@ export interface Home { requests_more: boolean; requests_skipped: number; deleti
 
 // --- Wrong answers: what is unusual against the week before
 
-/** `refusals`, `unconfirmed`, `handovers`: for each 100 finished runs. `failures`: of 100 ended runs. `p50`, `p95`: seconds. `cost`: dollars for each run. */
-export type AnswerMetric = 'refusals' | 'unconfirmed' | 'handovers' | 'failures' | 'p50' | 'p95' | 'cost'
-export type AnswerWord = 'much_higher' | 'higher' | 'same' | 'lower' | 'much_lower' | 'too_few' | 'not_counted'
+/** `refusals`, `unconfirmed`, `handovers`, `refused_claims`: for each 100 finished runs. `failures`: of 100 ended runs. `p50`, `p95`: seconds. `cost`: dollars for each run. */
+export type AnswerMetric = 'refusals' | 'unconfirmed' | 'handovers' | 'refused_claims' | 'failures' | 'p50' | 'p95' | 'cost'
+export type AnswerWord = 'much_higher' | 'higher' | 'same' | 'lower' | 'much_lower' | 'too_few' | 'not_counted' | 'left_out'
 export interface AnswerRow { metric: AnswerMetric; now: number | null; before: number | null; word: AnswerWord }
-/** `runs`: all that ended. `done`: those that finished. */
-export interface AnswerSpan { rows: AnswerRow[]; runs: { now: number; before: number }; done: { now: number; before: number } }
+/**
+ * `runs`: all that ended. `done`: those that finished.
+ * `left_out`: the node left out its oldest runs, so there is no comparison. `before`: only the older side reaches that far, and the rows
+ * have their `now`. `both`: the newer side too, and there are no rows.
+ */
+export interface AnswerSpan { rows: AnswerRow[]; runs: { now: number; before: number }; done: { now: number; before: number }; left_out?: 'before' | 'both' }
 /** The last change to the node's version, a tool or a limit. `too_old`: more than 7 days ago. `unknown`: the node gives no changes. */
 export type SinceChange =
   | { state: 'compared'; at: string; kind: Change['kind']; what: string; span: AnswerSpan }
