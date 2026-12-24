@@ -7,13 +7,15 @@ const line = (max: number) => z.string().trim().min(1).max(max).regex(/^[^\p{Cc}
 
 export const Payment = z.strictObject({
   provider: line(40), customer_ref: line(200), subscription_ref: line(200).nullable(), status: z.enum(['none', 'trial', 'paid', 'failed']),
+  mode: z.enum(['standin', 'test', 'live']), ends_at: at.nullable(),
 })
 export const SiteRequest = z.strictObject({
   request_id: hex32, kind: z.enum(['new_customer', 'new_node', 'change_plan', 'cancel']), customer_id: line(120),
-  company: line(200), contact_name: line(200), contact_email: z.email().max(254), contact_email_verified: z.boolean(),
+  company: line(200).nullable(), contact_name: line(200).nullable(), contact_email: z.email().max(254), contact_email_verified: z.boolean(),
   plan: line(60).nullable(), payment: Payment.nullable(),
   node: z.strictObject({
-    name: line(60), region: line(60).nullable(), use: z.string().max(2000),
+    name: line(60), region: z.enum(['any', 'us', 'eu', 'uk', 'other']).nullable(), use: z.string().max(2000),
+    expected_use: z.enum(['trying', 'small', 'medium', 'large', 'unsure']),
     sensitive_data: z.enum(['none', 'personal', 'financial', 'health', 'unsure']),
   }).nullable(),
   terms_version: line(60).nullable(), created_at: at,

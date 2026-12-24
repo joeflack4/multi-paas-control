@@ -1,6 +1,6 @@
 # How the public site hands over requests
 
-**Status: version 1, 2026-12-23.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
+**Status: version 1.1, agreed with the site's session on 2026-12-24.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
 
 Schemas: [`src/shared/site-contract.ts`](../src/shared/site-contract.ts). Signature cases: [`contract/site-passes.json`](../contract/site-passes.json).
 
@@ -32,12 +32,12 @@ Never sign in a browser. The site's server does it.
 | Field | |
 |---|---|
 | `request_id` | Made by the site: 32 random hex characters. Sending it again gives the first answer. With other contents: 409 |
-| `kind` | `new_customer`, `new_node`, `change_plan` or `cancel` |
-| `customer_id` | The site's own lasting id for this customer |
-| `company`, `contact_name`, `contact_email` | `contact_email_verified` says whether the site checked it |
+| `kind` | `new_node`, also for a customer's first one. `new_customer` is somebody who signed up without asking for a node. `change_plan`, `cancel` |
+| `customer_id` | The site's own lasting id for this customer. If Control doesn't know it, it's a new customer, whatever the `kind` |
+| `company`, `contact_name`, `contact_email` | The first two may be `null`. `contact_email_verified` is `true` only if this person showed that the address is theirs, such as by opening a link that was sent only there |
 | `plan` | The plan's id on the site |
-| `payment` | `{"provider", "customer_ref", "subscription_ref", "status"}`, or `null`. `status` is `none`, `trial`, `paid` or `failed` |
-| `node` | For `new_node`, and if wanted for `new_customer`: `{"name", "region", "use", "sensitive_data"}`. `use` is up to 2,000 characters. `sensitive_data` is `none`, `personal`, `financial`, `health` or `unsure` |
+| `payment` | `{"provider", "customer_ref", "subscription_ref", "status", "mode", "ends_at"}`, or `null`. `status` is `none`, `trial`, `paid` or `failed`. A first payment that isn't confirmed yet, or a plan that ended, is `none`. `mode` is `standin`, `test` or `live`: only `live` is real money. `ends_at` is when a cancelled plan ends, or `null` |
+| `node` | For `new_node`, and if wanted for `new_customer`: `{"name", "region", "use", "expected_use", "sensitive_data"}`. `region` is `any`, `us`, `eu`, `uk`, `other` or `null`. `use` is up to 2,000 characters. `expected_use` is in runs a month: `trying`, `small` (up to 1,000), `medium` (up to 20,000), `large` (more) or `unsure`. `sensitive_data` is `none`, `personal`, `financial`, `health` or `unsure` |
 | `terms_version` | The terms the customer accepted, or `null` |
 | `created_at` | |
 
