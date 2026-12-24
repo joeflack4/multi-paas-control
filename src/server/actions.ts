@@ -1,0 +1,305 @@
+/** Two steps for every change at a node. Preview reads and shows. Confirm runs once, for the same person, within 5 minutes. */
+import { randomBytes } from 'node:crypto'
+import { z } from 'zod'
+import { ActionRequest, type ActionPreview, type ActionResult, type Person } from '../shared/api.ts'
+import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, type Status } from '../shared/node-protocol.ts'
+import { tx, type Db } from './db.ts'
+import { Refused, route } from './http.ts'
+import type { NodeClient } from './node-client.ts'
+import { aboutNode, getNode, keepAnswer, problem, problemWords, read, readStatus, runId, type NodeRow } from './nodes.ts'
+import { addLine } from './record.ts'
+import { mayDo } from './rights.ts'
+import { reason } from './words.ts'
+
+const PASSKEY_MS = 5 * 60_000
+
+/** What the person is shown, and what confirming needs to know. */
+interface Plan {
+  title: string; effects: string[]; before?: string; after?: string; warnings?: string[]
+  risky: boolean
+  loosens?: boolean // Allows an agent more than it may now
+  expected?: string | number // What it was based on. The node refuses if it's no longer so
+}
+type Of<T extends ActionRequest['type']> = Extract<ActionRequest, { type: T }>
+
+const NEEDS: Record<ActionRequest['type'], string> = {
+  'run.stop': 'stop', 'run.decide': 'decide', 'run.retry': 'retry', 'agent.pause': 'pause', 'agent.resume': 'pause', 'tool.set': 'tools', 'limit.set': 'set_limits',
+}
+const STATUS_WORDS = { running: 'Working', waiting_for_approval: 'Waiting for approval', done: 'Done', failed: 'Failed', stopped: 'Stopped' }
+const MODE_WORDS = { on: 'On', ask: 'Asks a person first', off: 'Off' }
+const LOOSE = { off: 0, ask: 1, on: 2 }
+const LIMIT_WORDS: Record<z.infer<typeof LimitName>, string> = {
+  model_calls_per_run: 'model calls for one run', usd_per_run: 'cost of one run', usd_per_day: 'cost a day', usd_per_day_per_company: 'cost a day for one company', runs_per_minute: 'runs a minute',
+}
+
+const no = (code: Refused['code'], message: string, status = 409) => new Refused(status, code, message)
+const notNow = (message: string) => no('changed', message)
+const same = () => no('changed', 'It is like this already')
+
+interface Look { get: <S extends z.ZodType>(path: string, schema: S) => Promise<z.output<S>>; status: Status }
+
+async function planRun(look: Look, action: Of<'run.stop' | 'run.decide' | 'run.retry'>): Promise<Plan> {
+  if (!runId.safeParse(action.run_id).success) throw no('not_found', 'There is no such run', 404)
+  const run = await look.get(`/runs/${action.run_id}`, Run)
+  const before = STATUS_WORDS[run.status]
+  const paused = look.status.pauses.some((p) => covers(p, run.agent))
+  if (action.type === 'run.stop') {
+    if (run.status !== 'running' && run.status !== 'waiting_for_approval') throw notNow('This run has ended already')
+    if (run.stopping) throw notNow('This run was asked to stop already')
+    return {
+      title: 'Stop this run', before, after: STATUS_WORDS.stopped, risky: false,
+      effects: [`${run.agent} stops working on it, and the user gets no answer`, 'What it changed already stays changed'],
+    }
+  }
+  if (action.type === 'run.decide') {
+    if (run.status !== 'waiting_for_approval' || !run.approval) throw notNow('This run isn\'t waiting for a decision')
+    if (run.approval.id !== action.approval_id) throw problem('changed')
+    if (paused) throw problem('paused')
+    const { tool, evidence } = run.approval
+    const failed = evidence.filter((e) => !e.ok).length
+    return action.approve
+      ? {
+          title: 'Approve this step', before, after: STATUS_WORDS.running, risky: true, effects: [`${run.agent} uses ${tool}, and then goes on`, 'The client\'s record says that you approved it'],
+          warnings: ['This can change something at the client, and can\'t be taken back from here', ...(failed ? [`${failed} of ${evidence.length} checks failed for this step`] : [])],
+        }
+      : { title: 'Refuse this step', before, after: STATUS_WORDS.running, risky: false, effects: [`${run.agent} may not use ${tool} now, and goes on without it`] }
+  }
+  if (paused && (run.status === 'failed' || run.status === 'stopped')) throw problem('paused')
+  if (!run.retry.ok) throw notNow('The node says that this run can\'t be tried again')
+  return {
+    title: 'Try this run again', before, after: 'A new run starts', risky: true, effects: [`${run.agent} starts a new run from the same message`, 'The old run stays as it is', 'It costs money again'],
+  }
+}
+
+const covers = (pause: { agent: string | null }, agent: string) => pause.agent === null || pause.agent === agent
+
+async function planPause(look: Look, { type, agent }: Of<'agent.pause' | 'agent.resume'>): Promise<Plan> {
+  if (agent !== null) {
+    const { agents } = await look.get('/agents', Agents)
+    if (!agents.some((a) => a.name === agent)) throw no('not_found', 'There is no such agent', 404)
+  }
+  const { pauses, counts } = look.status
+  const holding = pauses.filter((p) => agent === null ? p.agent === null : covers(p, agent))
+  const it = agent === null ? 'them' : 'it'
+
+  if (type === 'agent.pause') {
+    if (holding.some((p) => p.agent === agent && p.via === 'control')) throw same()
+    let working: string | number = counts.running
+    if (agent !== null) {
+      const { runs, next } = await look.get(`/runs?${new URLSearchParams({ status: 'running', agent, limit: '100' })}`, Runs)
+      working = next ? `${runs.length}+` : runs.length
+    }
+    return {
+      title: agent === null ? 'Pause all agents' : `Pause ${agent}`, before: holding.length ? 'Paused already' : 'Working', after: 'Paused', risky: false,
+      effects: [
+        working === 0 ? 'No run is working right now' : working === 1 ? '1 working run stops before its next step. Its user gets no answer' : `${working} working runs stop before their next step. Their users get no answer`,
+        `New runs end at once, without an answer, until somebody resumes ${it}`,
+        'Runs that wait for approval keep waiting, and nobody can decide about them until then',
+      ],
+      warnings: [
+        ...(agent === null ? ['Nobody at this client can use an agent until then'] : []),
+        ...(holding.length ? ['It\'s paused already. This adds a pause from Control, which stays when the other one ends'] : []),
+      ],
+    }
+  }
+
+  // Control can take back only its own pauses. For all agents, that's every one of them
+  const ours = pauses.filter((p) => p.via === 'control' && (agent === null || p.agent === agent))
+  if (!ours.length) {
+    if ((agent === null ? pauses : holding).some((p) => p.via !== 'control')) throw problem('paused_by_client')
+    if (holding.length) throw notNow('All agents are paused. Resume all of them')
+    throw same()
+  }
+  const left = pauses.filter((p) => !ours.includes(p) && (agent === null || covers(p, agent)))
+  const stays = left.some((p) => p.agent === null || p.agent === agent)
+  return {
+    title: agent === null ? 'Resume all agents' : `Resume ${agent}`, before: 'Paused', after: stays ? 'Still paused' : 'Working', risky: true, loosens: true,
+    effects: stays ? ['Control\'s own pause ends'] : [`${agent ?? 'All agents that Control paused'} can start new runs again`, 'Runs that the pause stopped don\'t go on by themselves'],
+    warnings: left.map((p) => `${p.via === 'control' ? 'Control' : 'The client'} paused ${p.agent ?? 'all agents'} too, and that stays`),
+  }
+}
+
+async function planTool(look: Look, { agent, tool, mode }: Of<'tool.set'>): Promise<Plan> {
+  const { agents } = await look.get('/agents', Agents)
+  const found = agents.find((a) => a.name === agent)?.tools.find((t) => t.name === tool)
+  if (!found) throw no('not_found', 'There is no such agent or tool', 404)
+  const next = mode ?? found.file_mode
+  if (LOOSE[next] > LOOSE[found.file_mode]) throw problem('looser')
+  if (next === found.mode) throw same()
+  const loosens = LOOSE[next] > LOOSE[found.mode]
+  const effects = { on: `${agent} may use ${found.name} without asking`, ask: `${agent} asks a person before each use of ${found.name}`, off: `${agent} can't use ${found.name} at all` }
+  return {
+    title: loosens ? `Loosen ${found.name}` : `Make ${found.name} stricter`, before: MODE_WORDS[found.mode], after: MODE_WORDS[next], risky: loosens, loosens, expected: found.mode,
+    effects: [effects[next], ...(mode === null ? ['The agent\'s file decides again'] : [])],
+    warnings: loosens && found.changes ? ['This tool can change something at the client'] : [],
+  }
+}
+
+async function planLimit(look: Look, { limit, value }: Of<'limit.set'>): Promise<Plan> {
+  const name = LimitName.safeParse(limit).data
+  const found = name && (await look.get('/limits', Limits)).limits.find((l) => l.name === name)
+  if (!found) throw no('not_found', 'There is no such limit', 404)
+  const next = value ?? found.file_value
+  if (next > found.ceiling) throw problem('above_ceiling')
+  if (next === found.value) throw same()
+  const loosens = next > found.value
+  const words = LIMIT_WORDS[found.name]
+  const show = (n: number) => (found.name.startsWith('usd') ? `$${n}` : String(n))
+  return {
+    title: `${loosens ? 'Raise' : 'Lower'} the limit: ${words}`, before: show(found.value), after: show(next), risky: loosens, loosens, expected: found.value,
+    effects: [`The limit for ${words} is ${show(next)} from now on`, ...(value === null ? ['It\'s again the value that the node was deployed with'] : [])],
+    warnings: [
+      ...(loosens && found.name.startsWith('usd') ? ['The client can spend more'] : []),
+      ...(!loosens && found.used !== null && found.used >= next ? [`${show(found.used)} is used already, so runs will be refused right away`] : []),
+    ],
+  }
+}
+
+async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, action: ActionRequest): Promise<Plan> {
+  const answer = await readStatus(db, ask, node, person)
+  if (!answer.ok) throw problem(answer.code)
+  const status = answer.value
+  if (status.connection.mode === 'read') throw problem('changes_off')
+  if (!status.can.includes(NEEDS[action.type])) throw problem('unsupported')
+  const look: Look = { status, get: (path, schema) => read(db, ask, node, person, path, schema) }
+  switch (action.type) {
+    case 'run.stop': case 'run.decide': case 'run.retry': return planRun(look, action)
+    case 'agent.pause': case 'agent.resume': return planPause(look, action)
+    case 'tool.set': return planTool(look, action)
+    case 'limit.set': return planLimit(look, action)
+  }
+}
+
+/** The request to the node. The schemas of the protocol check it once more. */
+function toNode(action: ActionRequest, action_id: string, expected: unknown): { method: 'POST' | 'PUT'; path: string; body: unknown } {
+  const run = (what: string) => `/control/v1/runs/${(action as Of<'run.stop'>).run_id}/${what}`
+  const part = (name: string) => {
+    if (name === '.' || name === '..') throw problem('invalid')
+    return encodeURIComponent(name)
+  }
+  switch (action.type) {
+    case 'run.stop': return { method: 'POST', path: run('stop'), body: Bodies.stop.parse({ action_id }) }
+    case 'run.decide': return { method: 'POST', path: run('decision'), body: Bodies.decide.parse({ action_id, approval_id: action.approval_id, approve: action.approve }) }
+    case 'run.retry': return { method: 'POST', path: run('retry'), body: Bodies.retry.parse({ action_id }) }
+    case 'agent.pause': return { method: 'POST', path: '/control/v1/pause', body: Bodies.pause.parse({ action_id, agent: action.agent }) }
+    case 'agent.resume': return { method: 'POST', path: '/control/v1/resume', body: Bodies.pause.parse({ action_id, agent: action.agent }) }
+    case 'tool.set': return { method: 'PUT', path: `/control/v1/agents/${part(action.agent)}/tools/${part(action.tool)}`, body: Bodies.tool.parse({ action_id, mode: action.mode, expected }) }
+    case 'limit.set': return { method: 'PUT', path: `/control/v1/limits/${part(action.limit)}`, body: Bodies.limit.parse({ action_id, value: action.value, expected }) }
+  }
+}
+
+/** For the record: which thing it was about. */
+function about(action: ActionRequest, shown: Plan) {
+  const change = shown.before && shown.after ? ` (${shown.before} → ${shown.after})` : ''
+  switch (action.type) {
+    case 'run.stop': case 'run.decide': case 'run.retry': return `${shown.title}: ${action.run_id}${change}`
+    case 'tool.set': return `${shown.title} for ${action.agent}${change}`
+    default: return `${shown.title}${change}`
+  }
+}
+
+/** Only ids, numbers and yes or no come through. Words from a node could be a user's text. */
+function plain(result: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(result).filter(([, v]) => v === null || typeof v === 'number' || typeof v === 'boolean' || (typeof v === 'string' && /^[\w.:-]{1,120}$/.test(v))))
+}
+
+interface ActionRow {
+  id: string; person_id: string; node_id: string; request: ActionRequest; shown: Plan; expected: string | number | null
+  risky: boolean; loosens: boolean; state: string; expired: boolean
+}
+/** For a second confirm: how the first one ended. Not an error, as something may have been done. */
+function earlier({ id, state }: ActionRow): ActionResult {
+  if (state === 'done') return { id, state, message: 'This was confirmed before, and it was done then.', result: null }
+  if (state === 'refused' || state === 'failed') return { id, state: 'refused', message: 'This was confirmed before, and nothing was done then.', result: null }
+  return { id, state: 'unsure', message: state === 'running' ? 'This was confirmed already, and is still being done.' : 'This was confirmed before, and the node gave no clear answer then.', result: null }
+}
+
+type Outcome = 'done' | 'refused' | 'failed' | 'unsure'
+
+async function finish(db: Db, id: string, state: Outcome, line: Omit<Parameters<typeof addLine>[1], 'kind' | 'outcome'>) {
+  return tx(db, async (client) => {
+    const { rowCount } = await client.query(`UPDATE actions SET state = $2, finished_at = now() WHERE id = $1 AND state = 'running'`, [id, state])
+    if (rowCount) await addLine(client, { ...line, kind: 'action.finished', outcome: state === 'done' ? 'ok' : state })
+  })
+}
+
+/** If Control stopped in the middle of an action, nobody knows how it ended. Says so in the record. */
+export async function settleActions(db: Db) {
+  const { rows } = await db.query<ActionRow & { reason: string; person_name: string }>(
+    `SELECT a.*, p.name AS person_name FROM actions a JOIN people p ON p.id = a.person_id WHERE a.state = 'running' AND a.confirmed_at < now() - interval '2 minutes'`)
+  for (const row of rows) {
+    const node = await getNode(db, row.node_id)
+    await finish(db, row.id, 'unsure', { person: { id: row.person_id, name: row.person_name }, what: about(row.request, row.shown), node, reason: row.reason, action_id: row.id })
+  }
+}
+
+export function actionRoutes(ask: NodeClient) {
+  return [
+    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: ActionRequest }), async ({ db, person, session }, { action }): Promise<ActionPreview> => {
+      const refuse = () => new Refused(403, 'not_allowed', 'You may not do this')
+      // Known without asking the node. A tool's direction isn't: that's checked below
+      if (!mayDo(action.type, false, person)) throw refuse()
+      const node = await getNode(db, action.node_id)
+      const { risky, loosens = false, expected, ...shown } = await plan(db, ask, node, person, action)
+      if (!mayDo(action.type, loosens, person)) throw refuse()
+      const id = randomBytes(16).toString('hex')
+      toNode(action, id, expected) // Fails now rather than after the confirmation
+      const { rows: [row] } = await db.query<{ expires_at: Date }>(
+        `INSERT INTO actions (id, person_id, node_id, request, shown, expected, risky, loosens, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes') RETURNING expires_at`,
+        [id, person.id, node.id, action, shown, expected === undefined ? null : JSON.stringify(expected), risky, loosens])
+      return {
+        id, title: shown.title, effects: shown.effects, before: shown.before ?? null, after: shown.after ?? null, warnings: shown.warnings ?? [],
+        passkey: risky && !fresh(session.passkey_at), expires_at: row!.expires_at.toISOString(),
+      }
+    }),
+
+    // Open to every role, because the rights for this action are checked inside: a refusal is on record
+    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, person, session }, input): Promise<ActionResult> => {
+      const begun = await tx(db, async (client) => {
+        const { rows: [row] } = await client.query<ActionRow>('SELECT *, expires_at <= now() AS expired FROM actions WHERE id = $1 FOR UPDATE', [input.id])
+        if (!row) return no('not_found', 'There is no such action', 404)
+        const node = await getNode(client, row.node_id)
+        const line = { person, what: about(row.request, row.shown), node, reason: input.reason, action_id: row.id }
+        if (row.person_id !== person.id) {
+          await addLine(client, { ...line, kind: 'action.refused', what: `Tried to confirm somebody else's action. ${line.what}`, outcome: 'refused' })
+          return no('not_found', 'There is no such action', 404)
+        }
+        if (row.state !== 'shown') return earlier(row)
+        if (row.expired) return no('expired', 'That took longer than 5 minutes. Look again')
+        if (!mayDo(row.request.type, row.loosens, person)) {
+          await client.query(`UPDATE actions SET state = 'refused', reason = $2, finished_at = now() WHERE id = $1`, [row.id, input.reason])
+          await addLine(client, { ...line, kind: 'action.refused', outcome: 'refused' })
+          return no('not_allowed', 'You may not do this', 403)
+        }
+        if (row.risky && !fresh(session.passkey_at)) return no('passkey_needed', 'Use your passkey again first', 403)
+        await client.query(`UPDATE actions SET state = 'running', reason = $2, confirmed_at = now() WHERE id = $1`, [row.id, input.reason])
+        await addLine(client, { ...line, kind: 'action.confirmed', outcome: 'started' })
+        return { row, node, line }
+      })
+      if (begun instanceof Refused) throw begun
+      if (!('node' in begun)) return begun
+
+      const { row, node, line } = begun
+      let answer
+      try {
+        answer = await ask({ node, person, use: 'change', reason: input.reason, schema: Done, ...toNode(row.request, row.id, row.expected ?? undefined) })
+      } catch (error) {
+        // Fails before anything is sent, such as when the node's key can't be read
+        await finish(db, row.id, 'failed', line)
+        throw error
+      }
+      // An answer about another action isn't an answer about this one
+      if (answer.ok && answer.value.action_id !== row.id) answer = { ok: false as const, code: 'bad_answer' as const, sure: false, since: null }
+      const state: Outcome = answer.ok ? 'done' : !answer.sure ? 'unsure' : answer.code === 'unreachable' ? 'failed' : 'refused'
+      await finish(db, row.id, state, line)
+      if (aboutNode(answer)) await keepAnswer(db, node.id, answer)
+
+      if (answer.ok) return { id: row.id, state: 'done', message: 'The node confirmed it.', result: plain(answer.value.result) }
+      if (state === 'unsure') return { id: row.id, state, message: 'The node gave no clear answer.', result: null }
+      if (answer.code === 'changed' || state === 'failed') throw problem(answer.code)
+      return { id: row.id, state: 'refused', message: `${problemWords(answer.code)}.`, result: null }
+    }),
+  ]
+}
+
+const fresh = (passkeyAt: Date) => Date.now() - passkeyAt.getTime() < PASSKEY_MS
