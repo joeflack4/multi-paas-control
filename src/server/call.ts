@@ -76,11 +76,11 @@ function reader(db: Db, ask: NodeClient, node: NodeRow, person: Person, now: num
 }
 
 /** The node's changes and Control's own record of actions on this node, newest first. */
-export async function timeline(db: Db, nodeId: string, changes: Change[] | null): Promise<TimelineLine[]> {
+export async function timeline(db: Db, nodeId: string, changes: Change[] | null, only: string | null = null): Promise<TimelineLine[]> {
   const fromNode: TimelineLine[] = (changes ?? []).filter((c) => c.kind !== 'text').map((c) => (
     { at: c.at, from: 'node', by: c.by, via: c.via, what: c.what, before: c.before, after: c.after, reason: c.reason, outcome: null }
   ))
-  const { lines } = await readLines(db, { node: nodeId, kind: 'action', limit: 100 })
+  const { lines } = await readLines(db, { node: nodeId, kind: 'action', limit: 100 }, only)
   const fromControl: TimelineLine[] = lines
     // What was begun shows with its end
     .filter((l) => l.kind === 'action.finished' || l.kind === 'action.refused')
@@ -94,14 +94,14 @@ const one = z.strictObject({ node: z.string().min(1).max(80) })
 
 export function callRoutes(ask: NodeClient) {
   return [
-    route('get', '/api/nodes/:node/overview', { role: 'viewer' }, one, async ({ db, person }, input): Promise<Overview> => {
+    route('get', '/api/nodes/:node/overview', { role: 'viewer' }, one, async ({ db, person, only }, input): Promise<Overview> => {
       const node = await getNode(db, input.node)
       const now = Date.now()
       const r = reader(db, within(ask, NODE.allMs), node, person, now)
       const [failures, waiting, changes, limits, metrics] = await Promise.all([r.failures(), r.waiting(), r.changes(), r.limits(), r.metrics()])
       return {
         failures, waiting, limits,
-        timeline: { lines: await timeline(db, node.id, value(changes)), node: changes.ok ? { ok: true, value: null } : changes },
+        timeline: { lines: await timeline(db, node.id, value(changes), only), node: changes.ok ? { ok: true, value: null } : changes },
         unusual: metrics.ok ? { ok: true, value: unusual(metrics.value, value(changes) ?? [], now) } : metrics,
       }
     }),
