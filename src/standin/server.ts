@@ -1,0 +1,196 @@
+/** Made-up nodes on one local port, at /<node id>/control/v1/. Test helpers are at /_test/<node id>/, without a pass. */
+import { readFileSync, statSync } from 'node:fs'
+import { createServer, type IncomingMessage } from 'node:http'
+import { setTimeout as sleep } from 'node:timers/promises'
+import express, { type ErrorRequestHandler, type Response } from 'express'
+import { z } from 'zod'
+import { ConnectionMode, ReasonCode } from '../shared/node-protocol.ts'
+import { NODE_IDS, makeNode, makeRun, newestFirst, step } from './data.ts'
+import { ROUTES, advance, emit, end, fail, newNode, ok, record, type Answer, type Node } from './node.ts'
+import { checkPass } from './pass.ts'
+
+/** `{"<node id>": {"<kid>": "<public key, base64url>"}}` */
+export type Keys = Record<string, Record<string, string>>
+
+export interface StandinOptions {
+  /** 0 picks a free one. */
+  port: number
+  /** The keys, or the path of a JSON file with them, which is read again when it changes. */
+  keys: Keys | string | (() => Keys)
+  /** Milliseconds. */
+  now?: () => number
+  /** How long the sleeping node takes to wake. */
+  wakeMs?: number
+  /** Added to every made-up text, so that a test can look for it. */
+  textMark?: string
+}
+
+const SLEEPER = 'tidy-homes-main'
+const Keys = z.record(z.string(), z.record(z.string(), z.string()))
+
+function keyFile(path: string): () => Keys {
+  let seen = '', keys: Keys = {}
+  return () => {
+    try {
+      const { mtimeMs, size, ino } = statSync(path)
+      const stamp = `${mtimeMs} ${size} ${ino}`
+      if (stamp !== seen) {
+        keys = Keys.parse(JSON.parse(readFileSync(path, 'utf8')))
+        seen = stamp
+      }
+    } catch (error) {
+      // A half-written file keeps the last keys
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') { keys = {}; seen = '' }
+    }
+    return keys
+  }
+}
+
+interface Running { node: Node; down: 'drop' | '503' | null; slow: number; lastAnswer: number; awake: Promise<unknown> | null }
+
+const Helpers = {
+  connection: z.strictObject({ mode: ConnectionMode, text: z.boolean().optional() }),
+  down: z.strictObject({ mode: z.enum(['drop', '503']).nullable() }),
+  slow: z.strictObject({ ms: z.number().int().min(0).max(120_000) }),
+  reset: z.strictObject({}),
+  fail: z.strictObject({ reason_code: ReasonCode.optional(), agent: z.string().optional(), run: z.string().optional() }),
+}
+
+export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, textMark }: StandinOptions) {
+  const allKeys = typeof keys === 'string' ? keyFile(keys) : typeof keys === 'function' ? keys : () => keys
+  const fresh = (id: string): Running => ({ node: newNode(makeNode(id, now(), textMark)), down: null, slow: 0, lastAnswer: -Infinity, awake: null })
+  const nodes = new Map(NODE_IDS.map((id) => [id, fresh(id)]))
+  const used = new Map<string, number>() // jti of each node, and when its pass ends
+
+  const app = express()
+  app.disable('x-powered-by')
+  app.disable('etag')
+  app.use(express.raw({ type: () => true, limit: '64kb', inflate: false }))
+  const send = (res: Response, { status, body }: Answer) => res.status(status).set('Cache-Control', 'no-store').json(body)
+  const notFound = () => fail('not_found', 'Not found')
+  const parse = (body: Buffer): unknown => {
+    try { return JSON.parse(body.toString('utf8')) } catch { return undefined }
+  }
+
+  function helper(path: string, req: IncomingMessage, body: Buffer): Answer {
+    // Only for this computer, and not for a web page that is open on it
+    const host = req.headers.host?.replace(/:\d+$/, '')
+    if ((host !== '127.0.0.1' && host !== 'localhost') || req.headers.origin !== undefined) return notFound()
+    const [, id, what] = /^\/_test\/([a-z0-9-]+)\/([a-z]+)$/.exec(path) ?? []
+    const running = nodes.get(id ?? '')
+    if (!running || req.method !== 'POST' || !what || !Object.hasOwn(Helpers, what)) return notFound()
+    const given = body.length ? parse(body) : {}
+    const bad = fail('invalid', 'The request is not valid')
+    const { node } = running
+    const at = now()
+    advance(node, at)
+    if (what === 'connection') {
+      const { data } = Helpers.connection.safeParse(given)
+      if (!data) return bad
+      const before = node.data.connection.mode
+      node.data.connection = { mode: data.mode, text: data.text ?? node.data.connection.text, since: at, by: 'user_201' }
+      record(node, at, 'connection', 'user_201', 'Changed the connection', { before, after: data.mode })
+      emit(node, 'connection_changed', at, { mode: data.mode })
+    } else if (what === 'down') {
+      const { data } = Helpers.down.safeParse(given)
+      if (!data) return bad
+      running.down = data.mode
+    } else if (what === 'slow') {
+      const { data } = Helpers.slow.safeParse(given)
+      if (!data) return bad
+      running.slow = data.ms
+    } else if (what === 'reset') {
+      if (!Helpers.reset.safeParse(given).success) return bad
+      nodes.set(id!, fresh(id!))
+    } else {
+      const { data } = Helpers.fail.safeParse(given)
+      if (!data) return bad
+      const code = data.reason_code ?? 'other'
+      if (data.run === undefined) {
+        const run = makeRun(node.data, at - 30_000, code, data.agent)
+        node.data.runs.push(run)
+        node.data.runs.sort(newestFirst)
+        if (run.status === 'failed') emit(node, 'run_failed', at, { run: run.id, agent: run.agent, reason_code: code })
+        return ok({ id: run.id })
+      }
+      const run = node.data.runs.find((r) => r.id === data.run)
+      if (!run) return notFound()
+      if (run.status !== 'running' && run.status !== 'waiting_for_approval') return fail('changed', 'The run has already ended')
+      run.steps.push(step(at, 'other', { error: true, outcome: code }))
+      end(node, run, at, 'failed', code, 'Made to fail by a test')
+      return ok({ id: run.id })
+    }
+    return ok({ ok: true })
+  }
+
+  app.use(async (req, res) => {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+    if (req.originalUrl.startsWith('/_test/')) return send(res, helper(req.originalUrl, req, raw))
+    const [, id, path] = /^\/([a-z0-9-]+)(\/control\/.*)$/.exec(req.originalUrl) ?? []
+    const running = nodes.get(id ?? '')
+    if (!id || !path || !running) return send(res, notFound())
+    if (running.down === 'drop') return req.socket.destroy()
+    if (running.down === '503') return res.status(503).type('text').send('Service unavailable')
+
+    if (id === SLEEPER && !running.awake && now() - running.lastAnswer > 60_000) {
+      running.awake = sleep(wakeMs, undefined, { ref: false }).then(() => { running.lastAnswer = now(); running.awake = null })
+    }
+    await running.awake
+    if (running.slow) await sleep(running.slow, undefined, { ref: false })
+    running.lastAnswer = now()
+
+    const { node } = running
+    const nodeKeys = allKeys()[id]
+    if (!nodeKeys || Object.keys(nodeKeys).length === 0) return send(res, notFound())
+
+    const at = now()
+    const mark = path.indexOf('?')
+    const pathname = mark < 0 ? path : path.slice(0, mark)
+    let params: string[] = []
+    const route = ROUTES.find((r) => {
+      const match = r.method === req.method && r.pattern.exec(pathname)
+      if (match) params = match.slice(1)
+      return match
+    })
+    const token = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
+    const claims = checkPass({ token, keys: nodeKeys, aud: id, use: route?.use, method: req.method, path, body: raw, now: at / 1000 })
+    const wrong = fail('wrong_pass', 'The pass is not accepted')
+    if (!claims) return send(res, wrong)
+    if (claims.use !== 'read') {
+      for (const [jti, ends] of used) if (ends <= at / 1000) used.delete(jti)
+      const jti = `${id} ${claims.jti}`
+      if (used.has(jti)) return send(res, wrong)
+      used.set(jti, claims.exp)
+    }
+
+    const { connection, can } = node.data
+    if (connection.mode === 'off') return send(res, fail('switched_off', 'The client has switched the connection off', { since: connection.since === null ? null : new Date(connection.since).toISOString() }))
+    if (!route) return send(res, notFound())
+    if (route.can && !can.includes(route.can)) return send(res, fail('unsupported', 'This node’s version does not have this'))
+    if (route.use === 'change' && connection.mode === 'read') return send(res, fail('changes_off', 'The client allows reading only'))
+    if (route.use === 'text' && !connection.text) return send(res, fail('text_off', 'The client does not allow reading text'))
+
+    advance(node, at)
+    const body = raw.length ? parse(raw) : undefined
+    return send(res, route.run(node, { params, query: new URLSearchParams(mark < 0 ? '' : path.slice(mark)), body, claims, now: at }))
+  })
+  // A body that could not be read, or a fault here. Nothing of the request goes into the answer
+  const broken: ErrorRequestHandler = (error: Error & { status?: number }, _req, res, _next) => {
+    if (error.status && error.status < 500) return void send(res, fail('invalid', 'The request is not valid'))
+    console.error(error.stack)
+    res.status(500).json({ error: 'The made-up node failed', code: 'other' })
+  }
+  app.use(broken)
+
+  const server = createServer(app)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', resolve)
+  })
+  const address = server.address() as { port: number }
+  return {
+    port: address.port,
+    url: `http://127.0.0.1:${address.port}`,
+    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections() }),
+  }
+}
