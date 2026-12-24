@@ -6,7 +6,14 @@ export const Role = z.enum(['viewer', 'helper', 'owner'])
 export type Role = z.infer<typeof Role>
 export const ROLE_ORDER: Role[] = ['viewer', 'helper', 'owner']
 
-export interface ApiError { error: string; code: string; fields?: string[] }
+/**
+ * 401 signed_out. 403 not_allowed, passkey_needed. 404 not_found, unsupported. 409 changed (look again), expired (preview again), switched_off,
+ * changes_off, text_off. 422 invalid. 429 too_many. 502 unreachable (nothing was sent, or it was only a question), bad_answer.
+ * A confirm whose request was sent and got no clear answer is never an error: it's an ActionResult with `unsure`.
+ */
+export const Code = z.enum(['signed_out', 'not_allowed', 'passkey_needed', 'not_found', 'unsupported', 'changed', 'expired', 'switched_off',
+  'changes_off', 'text_off', 'invalid', 'too_many', 'unreachable', 'bad_answer', 'failed'])
+export interface ApiError { error: string; code: z.infer<typeof Code>; fields?: string[] }
 
 /** GET /api/session. `setup`: nobody has an account yet, so a one-time setup link is needed. */
 export interface Session { person: Person | null; setup: boolean; demo: boolean }
@@ -26,7 +33,7 @@ export interface NodeLine {
   id: string; client_id: string; client_name: string; label: string
   environment: 'production' | 'test'; host: string; region: string | null; database: string
   state: NodeState; why: string | null // One short line, such as "3 of 8 runs failed since 10:05"
-  status: Status | null // The last answer
+  status: Status | null // The last answer, also while it can't be reached. Null if never asked, or switched off by the client
   seen_at: string | null; tried_at: string | null // When it last answered, and when Control last tried
   switched_off_since: string | null
 }
@@ -55,7 +62,7 @@ export type ActionRequest = z.infer<typeof ActionRequest>
 /** POST /api/actions/preview {action: ActionRequest} -> ActionPreview. Changes nothing. */
 export interface ActionPreview {
   id: string
-  title: string // "Stop this run"
+  title: string // Also the label of the confirm button, so an action: "Stop this run"
   effects: string[] // What will happen, in plain words
   before: string | null; after: string | null
   warnings: string[]
@@ -65,7 +72,7 @@ export interface ActionPreview {
 /** POST /api/actions/:id/confirm {reason} -> ActionResult. Once, by the same person. 409 `changed`: look again. 403 `passkey_needed`. */
 export interface ActionResult { id: string; state: 'done' | 'refused' | 'unsure'; message: string; result: Record<string, unknown> | null }
 
-/** GET /api/record?node&client&person&kind&before&limit -> {lines: RecordLine[], next: number | null}, newest first */
+/** `person` is an id or a name, `kind` a kind or its start, such as `action`. GET /api/record?node&client&person&kind&before&limit -> {lines: RecordLine[], next: number | null}, newest first */
 export interface RecordLine {
   n: number; at: string; person: string; kind: string // Such as "action.confirmed", "text.read", "auth.login"
   node_id: string | null; node_label: string | null; client_id: string | null
