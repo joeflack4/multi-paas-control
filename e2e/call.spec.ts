@@ -12,10 +12,44 @@ test('the overview answers a call from top to bottom', async ({ page }) => {
   await expect(page.getByRole('table', { name: 'Runs' }).locator('tbody tr')).toHaveCount(9)
 })
 
-test('refusals that rose are said in words', async ({ page }) => {
+test('refusals that rose are said in words, against the week before and since the change', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
   await serve(page)
-  await page.goto('/nodes/northwind-repairs-main')
-  await expect(page.getByRole('region', { name: 'What is unusual' })).toContainText('Refusals went from 2% to 31% since the tool change')
+  await page.goto('/nodes/pine-dental-main')
+  const part = page.getByRole('region', { name: 'What is unusual' })
+  const week = part.getByRole('table', { name: 'Week against week' }).getByRole('row', { name: /Refusals/ })
+  await expect(week).toContainText('Much higher')
+  await expect(week).toContainText('14 more')
+  const since = part.getByRole('table', { name: 'Since the last change' }).getByRole('row', { name: /Refusals/ })
+  await expect(since).toContainText('31')
+  await expect(since).toContainText('Much higher')
+  await expect(part).toContainText('A tool change')
+  await expect(part).toContainText('The node says: “Made cancel_booking of front-desk ask a person”')
+  await expect(part.getByRole('table', { name: 'Week against week' }).getByRole('row', { name: /Handed over/ })).toContainText('The node doesn’t count this')
+  await noSidewaysScroll(page)
+})
+
+test('no change, too few runs, an old change, and what a node doesn’t give', async ({ page }) => {
+  const mock = await serve(page)
+  const week = { runs: { now: 0, before: 3 }, done: { now: 0, before: 3 }, rows: [{ metric: 'cost' as const, now: null, before: 0.002, word: 'too_few' as const }] }
+  let answers: unknown = { ok: true, value: { week, change: { state: 'unknown', why: 'unsupported' } } }
+  await page.route('**/api/nodes/harbor-books-main/overview', (route) => {
+    const reply = mock.handle('GET', new URL(route.request().url()), undefined)
+    return route.fulfill({ json: { ...(reply.body as object), answers } })
+  })
+  const part = page.getByRole('region', { name: 'What is unusual' })
+  await page.goto('/nodes/harbor-books-main')
+  await expect(part.getByRole('row', { name: /Cost/ })).toContainText('Too few runs to say')
+  await expect(part).toContainText('This node’s version doesn’t list its changes')
+  answers = { ok: true, value: { week, change: { state: 'too_old', at: new Date(Date.now() - 20 * 86_400_000).toISOString(), kind: 'limit', what: 'Set a limit' } } }
+  await page.reload()
+  await expect(part).toContainText('It was more than 7 days ago.')
+  answers = { ok: true, value: { week, change: { state: 'none' } } }
+  await page.reload()
+  await expect(part).toContainText('No change to the version, a tool or a limit is known.')
+  answers = { ok: false, why: 'unsupported' }
+  await page.reload()
+  await expect(part).toContainText('This node’s version can’t tell.')
 })
 
 test('find the fault: findings with a next step, and nothing found', async ({ page }) => {
