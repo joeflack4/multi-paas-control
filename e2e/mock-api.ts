@@ -1,6 +1,7 @@
 // A small stand-in for Control's own server, as src/shared/api.ts describes it.
 import type { ActionPreview, ActionRequest, ActionResult, RunLine } from '../src/shared/api.ts'
 import { callAnswer } from './call-mock.ts'
+import { intakeMock } from './intake-fixtures.ts'
 import { makeWorld, owner, type World } from './fixtures.ts'
 import { mockClients } from './mock-clients.ts'
 
@@ -18,6 +19,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
   const calls: string[] = [] // "GET /nodes", for the tests
   const bodies: Record<string, unknown> = {}
   const actions = new Map<string, ActionRequest>()
+  const intake = intakeMock()
   let previews = 0
   let changed = options.confirm === 'changed_once'
   let again = options.confirm === 'passkey_needed_once'
@@ -45,6 +47,9 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     if (key === 'POST /auth/again/verify') return ok({ ok: true })
     if (key === 'POST /auth/logout') { world.person = null; return ok({ ok: true }) }
     if (!world.person) return fail(401, 'not_signed_in', 'Sign in first.')
+
+    const taken = intake(key, body, options)
+    if (taken) return taken
 
     const theirs = clients.handle(key, body)
     if (theirs) return theirs

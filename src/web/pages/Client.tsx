@@ -8,6 +8,7 @@ import { Badge, StateBadge, type Icon, type Tone } from '../ui/Badge.tsx'
 import { CallList } from '../ui/CallList.tsx'
 import { CallControls } from '../ui/Calls.tsx'
 import { FormDialog, type Field, type Values } from '../ui/FormDialog.tsx'
+import { ClientPayments } from '../ui/Payment.tsx'
 import { Time, useNow } from '../ui/Time.tsx'
 
 const STATES: Record<ClientState, [Tone, Icon]> = { trial: ['info', 'dot'], active: ['good', 'check'], paused: ['warn', 'pause'], ended: ['off', 'cross'] }
@@ -177,6 +178,8 @@ function Body({ data }: { data: ClientDetail }) {
           </ul>
         ) : <p className="empty">No notes yet.</p>}
       </section>
+
+      <ClientPayments client={data.client.id} />
 
       <section>
         <h2>Calls and fixes</h2>

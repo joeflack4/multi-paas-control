@@ -1,11 +1,11 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { beforeAll, beforeEach, describe, expect, test } from 'vitest'
+import { beforeAll, describe, expect, test } from 'vitest'
 import { signingKey } from '../../src/server/keys.ts'
 import { addSiteKey, setNodeAddress } from '../../src/server/local-actions.ts'
 import { STEPS } from '../../src/server/setup-steps.ts'
 import { publicText } from '../../src/shared/pass.ts'
 import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../../src/standin/site.ts'
-import { fakeNode, record, server, status } from './helpers.ts'
+import { fakeNode, passkeyUsed, record, server, status } from './helpers.ts'
 
 let s: Awaited<ReturnType<typeof server>>
 let owner: Awaited<ReturnType<typeof s.signedIn>>, helper: typeof owner, viewer: typeof owner
@@ -20,13 +20,14 @@ beforeAll(async () => {
   await s.owner.query('INSERT INTO site_keys (kid, public_key) VALUES ($1, $2)', [kid, public_key])
   site = siteSender(s.url, key)
 })
-beforeEach(() => s.owner.query('UPDATE sessions SET passkey_at = now()'))
 
 const customer = () => madeUpCustomer({ company: 'Tidy Homes; DROP TABLE clients', name: '<b>Robin</b>', email: 'robin@tidyhomes.example' })
 const publicKey = () => publicText(generateKeyPairSync('ed25519').privateKey)
 const act = async (who: typeof owner, action: unknown, reason = 'Setting up the client') => {
   const { status, body } = await who.post('/api/actions/preview', { action })
-  return status === 200 ? who.post(`/api/actions/${body.id}/confirm`, { reason }) : { status, body }
+  if (status !== 200) return { status, body }
+  await passkeyUsed(s.owner, who.hash, { action: body.id })
+  return who.post(`/api/actions/${body.id}/confirm`, { reason })
 }
 async function arrived() {
   const request = customer().newNode()
@@ -94,11 +95,10 @@ describe('keys', () => {
     const add = { type: 'site_key.add', kid, public_key }
     expect((await act(helper, add)).status).toBe(403)
     const { body } = await owner.post('/api/actions/preview', { action: add })
-    expect(body).toMatchObject({ title: 'Take in this key of the site', before: null })
-    await s.owner.query(`UPDATE sessions SET passkey_at = now() - interval '1 hour'`)
+    expect(body).toMatchObject({ title: 'Take in this key of the site', before: null, passkey: true })
     expect((await owner.post(`/api/actions/${body.id}/confirm`, { reason: 'The site is new' })).body.code).toBe('passkey_needed')
     expect((await siteSender(s.url, key).state('a'.repeat(32))).status).toBe(401)
-    await s.owner.query('UPDATE sessions SET passkey_at = now()')
+    await passkeyUsed(s.owner, owner.hash, { action: body.id })
     expect((await owner.post(`/api/actions/${body.id}/confirm`, { reason: 'The site is new' })).body.state).toBe('done')
     expect((await siteSender(s.url, key).state('a'.repeat(32))).status).toBe(404)
     expect((await record(s.owner)).at(-1)).toMatchObject({ kind: 'action.confirmed', what: `Took in the public site's key ${kid}`, reason: 'The site is new', outcome: 'ok' })
@@ -114,6 +114,7 @@ describe('keys', () => {
   test('two people confirm the same key: once', async () => {
     const add = { type: 'site_key.add', kid: 'twice', public_key: publicKey() }
     const [a, b] = [await owner.post('/api/actions/preview', { action: add }), await owner.post('/api/actions/preview', { action: add })]
+    for (const { body } of [a, b]) await passkeyUsed(s.owner, owner.hash, { action: body.id })
     expect((await owner.post(`/api/actions/${a.body.id}/confirm`, { reason: 'Once' })).status).toBe(200)
     expect((await owner.post(`/api/actions/${b.body.id}/confirm`, { reason: 'Twice' })).status).toBe(422)
     expect((await owner.post(`/api/actions/${a.body.id}/confirm`, { reason: 'Again' })).body.message).toContain('confirmed before')
@@ -264,4 +265,26 @@ describe('checks against a node that answers', () => {
     expect(failed(await check('contact'))).toEqual([])
     expect((await check('last')).body.setup.finished_at).not.toBeNull()
   })
+})
+
+test('in the call view, none of this shows, whoever it is about', async () => {
+  const mine = await started()
+  const other = await started()
+  const joe = await s.signedIn('owner')
+  const fresh = await arrived()
+  expect((await joe.get('/api/home')).body.requests.map((r: any) => r.request_id)).toContain(fresh.request.request_id)
+  expect((await joe.post(`/api/clients/${mine.client_id}/call-view`)).status).toBe(200)
+  for (const path of ['/api/requests', `/api/requests?client=${mine.client_id}`, '/api/setups', '/api/site-keys', mine.path, other.path, fresh.path, `/api/requests/${mine.request.request_id}`]) {
+    expect((await joe.get(path)).body, path).toMatchObject({ code: 'call_view' })
+  }
+  for (const [path, body] of [
+    [`${fresh.path}/answer`, { state: 'declined', message: 'No', node_url: null }], [`${fresh.path}/client`, { client_id: 'sneaky', name: 'Sneaky' }],
+    ['/api/setups', { client_id: mine.client_id, request_id: null, connection: 'full', database: 'neon' }], [`${mine.path}/steps/shared`, { state: 'done' }],
+    [`${mine.path}/agreed`, { connection: 'full', database: 'neon' }], [`${mine.path}/check`, { step: 'contact' }],
+  ] as const) expect((await joe.post(path, body)).body, path).toMatchObject({ code: 'call_view' })
+  const node = { type: 'node.create', setup_id: mine.id, node_id: 'sneaky-main', label: 'main', environment: 'test', base_url: 'https://x.example', region: null }
+  for (const action of [node, { type: 'site_key.add', kid: 'sneaky', public_key: publicKey() }]) expect((await joe.post('/api/actions/preview', { action })).status).toBe(404)
+  expect((await joe.get('/api/home')).body.requests).toBeNull()
+  expect((await joe.get(`/api/clients/${mine.client_id}/payments`)).body.payments).toHaveLength(1)
+  expect((await joe.get(`/api/clients/${other.client_id}/payments`)).status).toBe(404)
 })

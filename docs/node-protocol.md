@@ -144,6 +144,8 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 | `changed` | The line of `GET /changes`, without `at` |
 
 - At most 100 events and 64 KB. Control ignores an `id` it has. Events are a hint: Control never acts on a node because of one.
+- Answer: 200 with `{"taken", "refused"}`, how many were new and how many came while the connection was off. If all were refused for that, 403 `switched_off`. Otherwise the errors of the [site's contract](site-contract.md#errors). An event that is refused shouldn't be sent again.
+- Control keeps only the fields named above, and drops others.
 - With `connection: off`, the node sends one last `connection_changed`, then nothing.
 - If Control can't be reached, the node drops events after a few tries. It never holds up a run.
 

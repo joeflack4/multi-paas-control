@@ -7,12 +7,15 @@ import { makeLink } from '../src/server/auth.ts'
 import { readConfig } from '../src/server/config.ts'
 import { connect, type Db } from '../src/server/db.ts'
 import { createDatabase, migrate } from '../src/server/migrate.ts'
-import { seed } from '../src/server/seed.ts'
+import { openIntake } from '../src/server/intake.ts'
+import { seed, seedIntake } from '../src/server/seed.ts'
 import { openDatabase } from '../src/server/start.ts'
 import { startStandin } from '../src/standin/server.ts'
+import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../src/standin/site.ts'
 import { expect, test, virtualPasskeys } from './helpers.ts'
 
-let server: Server, owner: Db, db: Db, standin: Awaited<ReturnType<typeof startStandin>>
+let server: Server, owner: Db, db: Db, intakeDb: Db, standin: Awaited<ReturnType<typeof startStandin>>
+const siteKey = newSiteKey()
 const name = `test_${randomBytes(6).toString('hex')}`
 
 test.beforeAll(async ({ baseURL }) => {
@@ -26,8 +29,11 @@ test.beforeAll(async ({ baseURL }) => {
   let keys = {}
   standin = await startStandin({ port: 0, keys: () => keys, wakeMs: 200 })
   keys = await seed(owner, config.encryptionKey, standin.url)
+  await seedIntake(owner, standin.eventKeys, sitePublicKey(siteKey))
   db = await openDatabase(config)
-  server = createApp({ config, db, webDir: fileURLToPath(new URL('../dist/e2e-real', import.meta.url)) }).listen(4340, 'localhost')
+  url.username = 'control_intake'
+  intakeDb = await openIntake(url.href)
+  server = createApp({ config, db, intake: { db: intakeDb }, webDir: fileURLToPath(new URL('../dist/e2e-real', import.meta.url)) }).listen(4340, 'localhost')
   await new Promise((done) => server.once('listening', done))
 })
 test.afterAll(async () => {
@@ -35,6 +41,7 @@ test.afterAll(async () => {
   await new Promise((done) => (server ? server.close(done) : done(null)))
   await standin?.close()
   await db?.end()
+  await intakeDb?.end()
   await owner?.end()
   const admin = connect(process.env.TEST_DATABASE_URL!)
   await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
@@ -105,4 +112,40 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   await expect(page.locator('tbody tr').first()).toContainText(runs[0]!.id)
   const check = await page.evaluate(async () => (await fetch('/api/record/check')).json())
   expect(check).toMatchObject({ ok: true })
+})
+
+test('a request comes in from the site, and becomes a client, a setup and a node with its key', async ({ page, baseURL }) => {
+  const site = siteSender(baseURL!, siteKey)
+  const customer = madeUpCustomer({ company: 'Mill Street Bakery', name: 'Robin Hale', email: 'robin@mill.example' })
+  const request = customer.newNode()
+  for (const answer of [await site.request(customer.newCustomer()), await site.payment(customer.payment('paid')), await site.request(request)]) expect(answer.status).toBe(201)
+
+  await virtualPasskeys(page)
+  await page.goto(`/setup#token=${await makeLink(owner, 'Sam Rivers')}`)
+  await page.getByRole('button', { name: 'Make a passkey' }).click()
+  await page.getByRole('link', { name: 'Requests', exact: true }).click()
+  await page.getByRole('row', { name: /Wants a node/ }).getByRole('link').click()
+  await expect(page.locator('main')).toContainText('STAND-IN: not real money')
+  await page.getByLabel(/^Id, which you choose/).fill('mill-bakery')
+  await page.getByRole('button', { name: 'Make the client' }).click()
+  await page.getByLabel('State').selectOption('setting_up')
+  await page.getByRole('button', { name: 'Save for the customer' }).click()
+  await expect(page.locator('main')).toContainText('Saved.')
+  expect((await site.state(request.request_id)).body.state).toBe('setting_up')
+
+  await page.getByLabel('Connection, as agreed').selectOption('read')
+  await page.getByRole('button', { name: 'Start a setup' }).click()
+  await page.getByRole('button', { name: 'Done: Database, connection and code name are chosen' }).click()
+  await page.getByLabel('Node id, which you choose').fill('mill-bakery-main')
+  await page.getByLabel('Address where it will run').fill('https://mill-bakery.example')
+  await page.getByRole('button', { name: 'Make the node', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Make this node' })
+  await dialog.getByRole('textbox').fill('The contract is signed')
+  await dialog.getByRole('button', { name: 'Make this node' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Done.')
+  await page.getByRole('button', { name: 'Close' }).click()
+  await expect(page.locator('main')).toContainText('AGENTS_CONTROL_PUBLIC_KEYS')
+  await page.getByRole('link', { name: 'Record', exact: true }).click()
+  await expect(page.locator('tbody tr').first()).toContainText('Made the node mill-bakery-main and its key pair')
+  expect(await page.evaluate(async () => (await fetch('/api/record/check')).json())).toMatchObject({ ok: true })
 })

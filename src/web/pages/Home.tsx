@@ -2,9 +2,11 @@ import { Link } from 'react-router'
 import type { Problem } from '../../shared/api.ts'
 import { PROBLEM_STATES, useHome } from '../data/clients.ts'
 import { worstFirst } from '../data/nodes.ts'
+import { KINDS } from '../data/requests.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { StateBadge } from '../ui/Badge.tsx'
 import { CallList } from '../ui/CallList.tsx'
+import { Payment } from '../ui/Payment.tsx'
 import { Time } from '../ui/Time.tsx'
 
 export function Home() {
@@ -19,7 +21,23 @@ export function Home() {
       {home.isPending ? <Skeleton rows={8} /> : null}
       {data ? (
         <>
-          {/* Open alerts and new requests go here, above the rest, when they exist. */}
+          {/* Open alerts go here, above the rest, when they exist. */}
+          {data.requests ? (
+            <section>
+              <h2>New requests from the site</h2>
+              {data.requests.length ? (
+                <ul className="cards">
+                  {data.requests.map((r) => (
+                    <li key={r.request_id}>
+                      <p><Link to={`/requests/${r.request_id}`} className="typed"><strong>{r.company ?? r.contact_name ?? r.contact_email}</strong></Link>: {KINDS[r.kind].toLowerCase()}</p>
+                      <p><Payment payment={r.payment} /></p>
+                      <p className="quiet">Came <Time at={r.received_at} /></p>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="empty">No new request.</p>}
+            </section>
+          ) : null}
           <section>
             <h2>Waiting for a person</h2>
             {data.waiting.length ? (

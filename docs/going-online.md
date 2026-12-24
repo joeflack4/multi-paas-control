@@ -4,7 +4,7 @@ Nothing here has been done. No project, database or secret exists, and the comma
 
 ## Know this first
 
-- **Nodes and the public site can't reach Control yet.** Everything sits behind Google's sign-in gate. The open `intake` part beside it is not built as its own service (issue 31). Until it is, no requests or node events arrive.
+- **Nodes and the public site can't reach Control yet.** Everything sits behind Google's sign-in gate. The `intake` part is built and has its own database user, but isn't its own open service yet (issue 31). Until it is, no requests or node events arrive.
 - **Node keys are not in a key service.** hosting.md advises Cloud KMS. Today the app reads one encryption key, kept in Secret Manager. Whoever takes over the running app can copy the node keys.
 
 ## Settings
@@ -13,6 +13,7 @@ Nothing here has been done. No project, database or secret exists, and the comma
 |---|---|---|
 | `CONTROL_ORIGIN` | The address people open, `https://`, no `/` at the end | Repository variable |
 | `CONTROL_DATABASE_URL` | The `control_app` user, with `?sslmode=verify-full` | Secret `control-database-url` |
+| `CONTROL_INTAKE_DATABASE_URL` | The `control_intake` user, with `?sslmode=verify-full`. May be left out: then nothing is taken in. **Leave it out until the intake is its own service** (issue 31), as nobody can reach it behind the gate | Not set yet |
 | `CONTROL_KEY_ENCRYPTION_KEY` | 32 bytes | Secret `control-key-encryption-key` |
 | `CONTROL_TRUSTED_PROXIES` | `1` | Set by the deploy workflow |
 | `CONTROL_OWNER_DATABASE_URL` | The owner user. **Never give it to the service**: the app won't start | Joe's password manager |

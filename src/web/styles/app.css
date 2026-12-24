@@ -170,6 +170,26 @@ dialog h2 { margin: 0 0 8px; font-size: 17px; }
 .card .demo { margin: 0; }
 .card h1 { margin-bottom: 10px; }
 
+/* Requests and setups */
+.typed { overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; } /* What a stranger wrote */
+blockquote { margin: 8px 0; padding: 10px 14px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--control-line); border-radius: var(--radius); }
+.payment { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); align-items: start; gap: 12px; margin: 16px 0; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.panel h2 { margin-top: 0; }
+.choice { border: 0; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.filters .grow { flex: 1 1 240px; }
+.filters .grow > input { width: 100%; }
+.filters .notice { flex-basis: 100%; }
+.keys, .findings { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
+.keys li { display: flex; justify-content: space-between; align-items: start; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; }
+.steps .keys li:last-child { border-bottom: 1px solid var(--line); }
+.steps .findings li { display: block; border: 0; padding: 0; }
+.copy { margin: 10px 0; }
+.copy pre { margin: 4px 0; padding: 8px 10px; background: var(--raised); border-radius: var(--radius); font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { border-left: 3px solid var(--control-line); padding-left: 10px; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; min-height: 0; }
+
 /* Nine columns need room: the node list turns into cards sooner than the others. */
 @media (max-width: 1150px) {
   table.nodes, .nodes tbody { display: block; background: none; border: 0; }

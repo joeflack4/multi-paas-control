@@ -7,12 +7,14 @@ import { ErrorBox } from './basics.tsx'
 import { CallBar, ViewBanner } from './Calls.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 
-// Alerts, Requests, Setups and Settings join this list when their pages exist.
+// Alerts and Settings join this list when their pages exist.
 // `inView`: it shows nothing of other clients, so it stays in the menu during the call view.
 const MENU = [
   { to: '/', label: 'Home', inView: true },
   { to: '/clients', label: 'Clients', inView: true },
   { to: '/nodes', label: 'Nodes', inView: true },
+  { to: '/requests', label: 'Requests', inView: false },
+  { to: '/setups', label: 'Setups', inView: false },
   { to: '/record', label: 'Record', inView: true },
 ]
 

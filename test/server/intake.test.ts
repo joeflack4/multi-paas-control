@@ -7,7 +7,7 @@ import { openIntake } from '../../src/server/intake.ts'
 import { cleanIntake } from '../../src/server/requests.ts'
 import { publicText, signPass } from '../../src/shared/pass.ts'
 import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../../src/standin/site.ts'
-import { fakeNode, record, server, status } from './helpers.ts'
+import { fakeNode, onlineConfig, record, server, status } from './helpers.ts'
 
 type Server = Awaited<ReturnType<typeof server>>
 const hex = () => randomBytes(16).toString('hex')
@@ -295,4 +295,11 @@ test('after 90 days, requests and payments of people who never became a client a
   expect((await s.owner.query('SELECT 1 FROM intake_passes')).rowCount).toBe(0)
   expect((await record(s.owner)).length).toBe(0)
   await connect(s.intakeUrl).end()
+})
+
+test('outside development, its database must prove who it is, and without one nothing is taken in', async () => {
+  const at = 'postgresql://control_intake:hunter2@db.example.com/control'
+  expect(() => onlineConfig({ CONTROL_INTAKE_DATABASE_URL: at })).toThrow('CONTROL_INTAKE_DATABASE_URL: must be an address with sslmode=verify-full')
+  expect(onlineConfig({ CONTROL_INTAKE_DATABASE_URL: `${at}?sslmode=verify-full` }).intakeDatabaseUrl).toContain('control_intake')
+  expect(onlineConfig().intakeDatabaseUrl).toBeUndefined()
 })
