@@ -1,6 +1,6 @@
 # How Control talks to a node
 
-**Status: agreed, 2026-12-24.** The node's side is being built in MultiPaaS. Changed after the first stand-in was built: see [the end](#changed-since-proposal-1). The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
+**Status: agreed, and built on both sides.** The node's own copy, with what a MultiPaaS node does and doesn't have, is [docs/control-protocol.md in MultiPaaS](https://github.com/joeflack4/MultiPaaS/blob/main/docs/control-protocol.md). Both repos run the same signature cases. This copy also holds what only the made-up nodes have so far, such as `view`.
 
 Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signature cases that both sides run: [`contract/control-passes.json`](../contract/control-passes.json).
 
