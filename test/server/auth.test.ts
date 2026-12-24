@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, test } from 'vitest'
 import { allRoutes, createApp } from '../../src/server/app.ts'
 import { makeLink } from '../../src/server/auth.ts'
 import { mount } from '../../src/server/http.ts'
-import { Browser, listen, Passkey, record, server, testConfig } from './helpers.ts'
+import { Browser, listen, onlineConfig, Passkey, record, server } from './helpers.ts'
 
 let s: Awaited<ReturnType<typeof server>>
 beforeAll(async () => { s = await server() })
@@ -65,7 +65,7 @@ describe('sign-in', () => {
 
     const forLogin = (await joe.post('/api/auth/login/options')).body
     expect((await joe.post('/api/auth/again/verify', { response: key.get(forLogin) })).body.code).toBe('not_allowed')
-    const forAgain = (await joe.post('/api/auth/again/options')).body
+    const forAgain = (await joe.post('/api/auth/again/options', { for: { action: 'a'.repeat(32) } })).body
     expect((await joe.post('/api/auth/login/verify', { response: key.get(forAgain) })).body.code).toBe('not_allowed')
     // Another session of the same person
     const second = s.stranger()
@@ -94,7 +94,7 @@ describe('sign-in', () => {
 
   test('"again" needs the passkey of the same person', async () => {
     const helper = await s.signedIn('helper')
-    const { body } = await helper.post('/api/auth/again/options')
+    const { body } = await helper.post('/api/auth/again/options', { for: { action: 'a'.repeat(32) } })
     expect(body.allowCredentials ?? []).toEqual([])
     expect((await helper.post('/api/auth/again/verify', { response: key.get(body) })).body.code).toBe('not_allowed')
   })
@@ -185,7 +185,7 @@ describe('web safety', () => {
   })
 
   test('online: a Secure __Host- cookie, HSTS, the page for other addresses, and a limit on sign-in', async () => {
-    const config = testConfig({ CONTROL_DEV: '0', CONTROL_ORIGIN: 'https://control.example.com' })
+    const config = onlineConfig()
     const webDir = mkdtempSync(join(tmpdir(), 'control-web-'))
     writeFileSync(join(webDir, 'index.html'), '<p>The page</p>')
     const b = new Browser(await listen(createApp({ config, db: s.db, webDir, signInsPerMinute: 5 })))

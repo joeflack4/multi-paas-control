@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { settleActions } from '../../src/server/actions.ts'
 import { checkRecord } from '../../src/server/record.ts'
-import { agents, fakeNode, limits, record, refuse, RUN, run, server, status } from './helpers.ts'
+import { agents, fakeNode, limits, passkeyUsed, record, refuse, RUN, run, server, status } from './helpers.ts'
 
 let s: Awaited<ReturnType<typeof server>>
 let node: Awaited<ReturnType<typeof fakeNode>>
@@ -13,10 +13,12 @@ beforeAll(async () => {
   helper = await s.signedIn('helper')
   viewer = await s.signedIn('viewer')
 })
-beforeEach(() => {
+beforeEach(async () => {
   for (const key of Object.keys(node.answers)) delete node.answers[key]
   Object.assign(node.answers, { 'GET /status': status(), [`GET /runs/${RUN}`]: run(), 'GET /runs': { runs: [run()], next: null }, 'GET /agents': agents(), 'GET /limits': limits() })
   node.seen.length = 0
+  // The brake has its own tests. Here, nobody made a change yet
+  await s.owner.query(`UPDATE actions SET confirmed_at = confirmed_at - interval '1 hour'`)
 })
 
 const node_id = 'shop-main'
@@ -32,9 +34,13 @@ const paused = (...list: [agent: string | null, via: string][]) => status({ paus
 
 const preview = (who: typeof owner, action: unknown) => who.post('/api/actions/preview', { action })
 const confirm = (who: typeof owner, id: string, reason = 'The client asked') => who.post(`/api/actions/${id}/confirm`, { reason })
-const both = async (who: typeof owner, action: unknown) => confirm(who, (await preview(who, action)).body.id)
+/** With the passkey, if the preview asks for it. */
+const both = async (who: typeof owner, action: unknown) => {
+  const { body } = await preview(who, action)
+  if (body.passkey) await passkeyUsed(s.owner, who.hash, { action: body.id })
+  return confirm(who, body.id)
+}
 const lines = async (id: string) => (await record(s.owner)).filter((l) => l.action_id === id).map((l) => [l.kind, l.outcome])
-const passkeyUsed = (who: typeof owner, before: string) => s.owner.query('UPDATE sessions SET passkey_at = now() - $1::interval WHERE token_hash = $2', [before, who.hash])
 
 test('preview shows, and changes nothing. Confirm does it, with a line before and one after', async () => {
   const { body } = await preview(helper, stop)
@@ -85,17 +91,13 @@ describe('confirm is refused', () => {
     expect(await lines(body.id)).toEqual([['action.refused', 'refused']])
     expect(node.changes()).toHaveLength(0)
   })
-  test('for a risky one without a fresh passkey, until it was used again', async () => {
-    await passkeyUsed(owner, '6 minutes')
+  test('for a risky one until the passkey was used for it', async () => {
     const { body } = await preview(owner, limit(12))
     expect(body.passkey).toBe(true)
     expect(await confirm(owner, body.id)).toMatchObject({ status: 403, body: { code: 'passkey_needed' } })
     expect(node.changes()).toHaveLength(0)
-    await passkeyUsed(owner, '0')
+    await passkeyUsed(s.owner, owner.hash, { action: body.id })
     expect((await confirm(owner, body.id)).body.state).toBe('done')
-    await passkeyUsed(owner, '6 minutes')
-    expect((await both(owner, limit(5))).body.state).toBe('done') // Lower isn't risky
-    await passkeyUsed(owner, '0')
   })
 })
 

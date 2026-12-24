@@ -3,15 +3,14 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ActionRequest, type ActionPreview, type ActionResult, type Person } from '../shared/api.ts'
 import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, type Status } from '../shared/node-protocol.ts'
-import { tx, type Db } from './db.ts'
+import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
 import type { NodeClient } from './node-client.ts'
 import { aboutNode, getNode, keepAnswer, problem, problemWords, read, readStatus, runId, type NodeRow } from './nodes.ts'
 import { addLine } from './record.ts'
-import { mayDo } from './rights.ts'
+import { mayDo, passkeyWhy, type Recent } from './rights.ts'
+import { takePasskeyUse } from './sessions.ts'
 import { reason } from './words.ts'
-
-const PASSKEY_MS = 5 * 60_000
 
 /** What the person is shown, and what confirming needs to know. */
 interface Plan {
@@ -161,6 +160,8 @@ async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, acti
   const status = answer.value
   if (status.connection.mode === 'read') throw problem('changes_off')
   if (!status.can.includes(NEEDS[action.type])) throw problem('unsupported')
+  // The client has to allow it. Not said means no
+  if (action.type === 'run.decide' && status.connection.decisions !== true) throw problem('decisions_off')
   const look: Look = { status, get: (path, schema) => read(db, ask, node, person, path, schema) }
   switch (action.type) {
     case 'run.stop': case 'run.decide': case 'run.retry': return planRun(look, action)
@@ -233,35 +234,48 @@ export async function settleActions(db: Db) {
   }
 }
 
+async function recent(db: Client, person: Person, type: ActionRequest['type']): Promise<Recent> {
+  const { rows: [row] } = await db.query<Recent>(
+    `SELECT count(*)::int AS changes, (count(DISTINCT node_id) FILTER (WHERE request->>'type' = $2))::int AS nodes
+     FROM actions WHERE person_id = $1 AND confirmed_at > now() - interval '10 minutes'`, [person.id, type])
+  return row!
+}
+
 export function actionRoutes(ask: NodeClient) {
   return [
-    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: ActionRequest }), async ({ db, person, session }, { action }): Promise<ActionPreview> => {
-      const refuse = () => new Refused(403, 'not_allowed', 'You may not do this')
-      // Known without asking the node. A tool's direction isn't: that's checked below
-      if (!mayDo(action.type, false, person)) throw refuse()
+    route('post', '/api/actions/preview', { role: 'helper' }, z.strictObject({ action: ActionRequest }), async ({ db, person, note }, { action }): Promise<ActionPreview> => {
       const node = await getNode(db, action.node_id)
+      const refuse = async () => {
+        await note({ person, kind: 'action.refused', what: `Not allowed for this person: ${action.type}`, node })
+        return new Refused(403, 'not_allowed', 'You may not do this')
+      }
+      // Known without asking the node. A tool's direction isn't: that's checked below
+      if (!mayDo(action.type, false, person)) throw await refuse()
       const { risky, loosens = false, expected, ...shown } = await plan(db, ask, node, person, action)
-      if (!mayDo(action.type, loosens, person)) throw refuse()
+      if (!mayDo(action.type, loosens, person)) throw await refuse()
       const id = randomBytes(16).toString('hex')
       toNode(action, id, expected) // Fails now rather than after the confirmation
       const { rows: [row] } = await db.query<{ expires_at: Date }>(
         `INSERT INTO actions (id, person_id, node_id, request, shown, expected, risky, loosens, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now() + interval '5 minutes') RETURNING expires_at`,
         [id, person.id, node.id, action, shown, expected === undefined ? null : JSON.stringify(expected), risky, loosens])
+      const why = passkeyWhy(action, risky, await recent(db, person, action.type))
       return {
         id, title: shown.title, effects: shown.effects, before: shown.before ?? null, after: shown.after ?? null, warnings: shown.warnings ?? [],
-        passkey: risky && !fresh(session.passkey_at), expires_at: row!.expires_at.toISOString(),
+        passkey: why !== null, passkey_why: why, expires_at: row!.expires_at.toISOString(),
       }
     }),
 
     // Open to every role, because the rights for this action are checked inside: a refusal is on record
-    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, person, session }, input): Promise<ActionResult> => {
+    route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, person, session, note }, input): Promise<ActionResult> => {
       const begun = await tx(db, async (client) => {
+        // One confirm at a time for each person, so that many at once are counted too
+        await client.query('SELECT pg_advisory_xact_lock(4301, hashtext($1))', [person.id])
         const { rows: [row] } = await client.query<ActionRow>('SELECT *, expires_at <= now() AS expired FROM actions WHERE id = $1 FOR UPDATE', [input.id])
         if (!row) return no('not_found', 'There is no such action', 404)
         const node = await getNode(client, row.node_id)
         const line = { person, what: about(row.request, row.shown), node, reason: input.reason, action_id: row.id }
         if (row.person_id !== person.id) {
-          await addLine(client, { ...line, kind: 'action.refused', what: `Tried to confirm somebody else's action. ${line.what}`, outcome: 'refused' })
+          await note({ ...line, kind: 'action.refused', what: `Tried to confirm somebody else's action. ${line.what}` }, client)
           return no('not_found', 'There is no such action', 404)
         }
         if (row.state !== 'shown') return earlier(row)
@@ -271,7 +285,8 @@ export function actionRoutes(ask: NodeClient) {
           await addLine(client, { ...line, kind: 'action.refused', outcome: 'refused' })
           return no('not_allowed', 'You may not do this', 403)
         }
-        if (row.risky && !fresh(session.passkey_at)) return no('passkey_needed', 'Use your passkey again first', 403)
+        const why = passkeyWhy(row.request, row.risky, await recent(client, person, row.request.type))
+        if (why && !(await takePasskeyUse(client, session.hash, { action: row.id }))) return no('passkey_needed', why, 403)
         await client.query(`UPDATE actions SET state = 'running', reason = $2, confirmed_at = now() WHERE id = $1`, [row.id, input.reason])
         await addLine(client, { ...line, kind: 'action.confirmed', outcome: 'started' })
         return { row, node, line }
@@ -291,8 +306,14 @@ export function actionRoutes(ask: NodeClient) {
       // An answer about another action isn't an answer about this one
       if (answer.ok && answer.value.action_id !== row.id) answer = { ok: false as const, code: 'bad_answer' as const, sure: false, since: null }
       const state: Outcome = answer.ok ? 'done' : !answer.sure ? 'unsure' : answer.code === 'unreachable' ? 'failed' : 'refused'
-      await finish(db, row.id, state, line)
-      if (aboutNode(answer)) await keepAnswer(db, node.id, answer)
+      try {
+        await finish(db, row.id, state, line)
+        if (aboutNode(answer)) await keepAnswer(db, node.id, answer)
+      } catch (error) {
+        // The node was asked, so this is no error. If the action is still open, settleActions ends it within minutes
+        console.error('an action could not be finished', (error as { code?: string }).code ?? (error as Error).name)
+        return { id: row.id, state: 'unsure', message: 'The node was asked, but Control couldn\'t write down how it ended.', result: null }
+      }
 
       if (answer.ok) return { id: row.id, state: 'done', message: 'The node confirmed it.', result: plain(answer.value.result) }
       if (state === 'unsure') return { id: row.id, state, message: 'The node gave no clear answer.', result: null }
@@ -301,5 +322,3 @@ export function actionRoutes(ask: NodeClient) {
     }),
   ]
 }
-
-const fresh = (passkeyAt: Date) => Date.now() - passkeyAt.getTime() < PASSKEY_MS

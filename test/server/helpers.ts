@@ -2,13 +2,14 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import type { AddressInfo } from 'node:net'
 import express, { type Request, type Response } from 'express'
 import { afterAll } from 'vitest'
-import type { Role } from '../../src/shared/api.ts'
+import type { PasskeyFor, Role } from '../../src/shared/api.ts'
 import { sha256, verifyPass, type PassClaims } from '../../src/shared/pass.ts'
 import { createApp, type AppOptions } from '../../src/server/app.ts'
 import { readConfig } from '../../src/server/config.ts'
 import { connect, type Db } from '../../src/server/db.ts'
 import { makeNodeKey } from '../../src/server/keys.ts'
 import { createDatabase, migrate } from '../../src/server/migrate.ts'
+import { passkeyAbout } from '../../src/server/sessions.ts'
 
 export const ORIGIN = 'http://localhost:4300'
 const cleanUp: (() => Promise<unknown>)[] = []
@@ -36,6 +37,11 @@ export async function database() {
 
 export const testConfig = (env: Record<string, string> = {}) => readConfig({
   CONTROL_DEV: '1', CONTROL_ORIGIN: ORIGIN, CONTROL_DATABASE_URL: 'unused', CONTROL_KEY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), ...env,
+})
+
+/** As it must be set outside development. */
+export const onlineConfig = (env: Record<string, string> = {}) => testConfig({
+  CONTROL_DEV: '0', CONTROL_ORIGIN: 'https://control.example.com', CONTROL_DATABASE_URL: 'postgresql://control_app@db.example.com/control?sslmode=verify-full', CONTROL_TRUSTED_PROXIES: '1', ...env,
 })
 
 export async function listen(app: express.Express) {
@@ -78,6 +84,10 @@ export async function server(options: Partial<AppOptions> = {}) {
   return { ...dbs, config, url, signedIn, stranger: () => new Browser(url) }
 }
 
+/** As if the passkey had just been used for this action, or this look at text. */
+export const passkeyUsed = (owner: Db, hash: string, what: PasskeyFor, ago = '0') =>
+  owner.query('INSERT INTO passkey_uses (session_hash, about, at) VALUES ($1, $2, now() - $3::interval)', [hash, passkeyAbout(what), ago])
+
 export const record = async (db: Db) => (await db.query('SELECT * FROM record ORDER BY n')).rows
 
 // --- A node
@@ -86,7 +96,7 @@ export const at = () => new Date().toISOString()
 export const RUN = 'a'.repeat(32)
 export const status = (more: Record<string, unknown> = {}) => ({
   protocol: 1, node: 'shop-main', version: '1.0', commit: null, started_at: at(), deployed_at: null, now: at(), services: [{ name: 'app', kind: 'web', health: 'healthy', detail: null }],
-  connection: { mode: 'full', text: true, since: null, by: null },
+  connection: { mode: 'full', text: true, decisions: true, since: null, by: null },
   can: ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits'],
   pauses: [], counts: { running: 1, waiting: 0, runs_24h: 8, failed_24h: 0, oldest_waiting_at: null }, today: { usd: 1, usd_limit: 10 }, model: 'm', ...more,
 })

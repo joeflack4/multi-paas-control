@@ -7,6 +7,7 @@ import { Refused, route } from './http.ts'
 import type { NodeAnswer, NodeClient, NodeProblem } from './node-client.ts'
 import { nodeState } from './node-state.ts'
 import { addLine } from './record.ts'
+import { takePasskeyUse } from './sessions.ts'
 import { reason } from './words.ts'
 
 export interface NodeRow {
@@ -34,8 +35,23 @@ function toLine(row: NodeRow): NodeLine {
   }
 }
 
-/** Keeps what an answer says about the node itself. `status` is there only when the status was asked. */
-export async function keepAnswer(db: Db, nodeId: string, answer: NodeAnswer<unknown>, status?: Status) {
+/**
+ * Keeps what an answer says about the node itself. `status` is there only when the status was asked.
+ * Returns the answer. If the database can't hold what the node said, that is `bad_answer`, and kept as such.
+ */
+export async function keepAnswer<T>(db: Db, nodeId: string, answer: NodeAnswer<T>, status?: Status): Promise<NodeAnswer<T>> {
+  try {
+    await writeAnswer(db, nodeId, answer, status)
+    return answer
+  } catch (error) {
+    // 22, 23 and 54: the value was refused. Anything else is a fault of the database, not of the node
+    if (!/^(22|23|54)/.test((error as { code?: string }).code ?? '')) throw error
+    const bad = { ok: false, code: 'bad_answer', sure: false, since: null } as const
+    await writeAnswer(db, nodeId, bad)
+    return bad
+  }
+}
+async function writeAnswer(db: Db, nodeId: string, answer: NodeAnswer<unknown>, status?: Status) {
   if (status) {
     await db.query(
       `INSERT INTO node_snapshots (node_id, status, seen_at, tried_at) VALUES ($1, $2, now(), now())
@@ -82,15 +98,14 @@ export function problem(problem: NodeProblem) {
 interface Person { id: string; name: string }
 /** Reads from a node, or refuses with a clear code. */
 export async function read<S extends z.ZodType>(db: Db, ask: NodeClient, node: NodeRow, person: Person, path: string, schema: S): Promise<z.output<S>> {
-  const answer = await ask({ node, person, use: 'read', method: 'GET', path: `/control/v1${path}`, schema })
-  if (aboutNode(answer)) await keepAnswer(db, node.id, answer)
+  let answer = await ask({ node, person, use: 'read', method: 'GET', path: `/control/v1${path}`, schema })
+  if (aboutNode(answer)) answer = await keepAnswer(db, node.id, answer)
   if (!answer.ok) throw problem(answer.code)
   return answer.value
 }
 export async function readStatus(db: Db, ask: NodeClient, node: NodeRow, person: Person): Promise<NodeAnswer<Status>> {
   const answer = await ask({ node, person, use: 'read', method: 'GET', path: '/control/v1/status', schema: Status })
-  await keepAnswer(db, node.id, answer, answer.ok ? answer.value : undefined)
-  return answer
+  return keepAnswer(db, node.id, answer, answer.ok ? answer.value : undefined)
 }
 
 const id = z.string().min(1).max(80)
@@ -133,8 +148,9 @@ export function nodeRoutes(ask: NodeClient) {
     }),
 
     // The text goes to the page and is gone. It's never kept or logged
-    route('post', '/api/nodes/:node/runs/:run/text', { role: 'viewer', text: true }, z.strictObject({ node: id, run: runId, reason }), async ({ db, person }, input) => {
+    route('post', '/api/nodes/:node/runs/:run/text', { role: 'viewer', text: true }, z.strictObject({ node: id, run: runId, reason }), async ({ db, person, session }, input) => {
       const node = await getNode(db, input.node)
+      if (!(await takePasskeyUse(db, session.hash, { text: { node_id: node.id, run_id: input.run } }))) throw new Refused(403, 'passkey_needed', 'Each look at text needs your passkey')
       const line = { person, kind: 'text.read', what: `Text of run ${input.run}`, node, reason: input.reason }
       await addLine(db, { ...line, outcome: 'started' })
       const answer = await ask({ node, person, use: 'text', method: 'POST', path: `/control/v1/runs/${input.run}/text`, body: {}, reason: input.reason, schema: RunText })

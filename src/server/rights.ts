@@ -21,3 +21,16 @@ export function mayDo(type: ActionRequest['type'], loosens: boolean, person: Per
     default: return false
   }
 }
+
+/** What this person confirmed in the last 10 minutes: how many changes, and at how many nodes the same kind as this one. */
+export interface Recent { changes: number; nodes: number }
+
+/** Why this change needs a passkey use of its own, or null. `risky` is what the preview found. */
+export function passkeyWhy(action: ActionRequest, risky: boolean, recent: Recent): string | null {
+  const wholeNode = action.type === 'limit.set' || ((action.type === 'agent.pause' || action.type === 'agent.resume') && action.agent === null)
+  if (wholeNode) return 'This touches the whole node, so it needs your passkey'
+  if (risky || action.type === 'agent.resume') return 'This is a risky action, so it needs your passkey'
+  if (recent.changes >= 5) return `You made ${recent.changes} changes in the last 10 minutes, so each further one needs your passkey`
+  if (recent.nodes >= 3) return `You made this kind of change at ${recent.nodes} nodes in the last 10 minutes, so each further one needs your passkey`
+  return null
+}

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import { seed } from '../../src/server/seed.ts'
 import { startStandin } from '../../src/standin/server.ts'
-import { record, server } from './helpers.ts'
+import { passkeyUsed, record, server } from './helpers.ts'
 
 const MARK = 'text-mark-7'
 let s: Awaited<ReturnType<typeof server>>
@@ -20,6 +20,7 @@ afterAll(() => standin.close())
 const act = async (action: object) => {
   const shown = await owner.post('/api/actions/preview', { action })
   if (shown.status !== 200) return shown.body.code
+  if (shown.body.passkey) await passkeyUsed(s.owner, owner.hash, { action: shown.body.id })
   const { body } = await owner.post(`/api/actions/${shown.body.id}/confirm`, { reason: 'The client asked' })
   return body.state ?? body.code
 }
@@ -76,6 +77,7 @@ test('changes, from the preview to the record', async () => {
 test('text: only where the client allows it, and it stays nowhere', async () => {
   const text = async (id: string) => {
     const { runs } = (await owner.get(`/api/nodes/${id}/runs`)).body
+    await passkeyUsed(s.owner, owner.hash, { text: { node_id: id, run_id: runs[0].id } })
     return owner.post(`/api/nodes/${id}/runs/${runs[0].id}/text`, { reason: 'The client asked' })
   }
   expect(JSON.stringify((await text('demo-shop-test')).body)).toContain(MARK)
