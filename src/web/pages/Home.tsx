@@ -2,7 +2,8 @@ import { Link } from 'react-router'
 import type { Problem } from '../../shared/api.ts'
 import { PROBLEM_STATES, useHome } from '../data/clients.ts'
 import { worstFirst } from '../data/nodes.ts'
-import { KINDS } from '../data/requests.ts'
+import { useSession } from '../data/auth.ts'
+import { KINDS, useSeen } from '../data/requests.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { StateBadge } from '../ui/Badge.tsx'
 import { CallList } from '../ui/CallList.tsx'
@@ -12,6 +13,8 @@ import { Time } from '../ui/Time.tsx'
 export function Home() {
   const home = useHome()
   const data = home.data
+  const seen = useSeen()
+  const owner = useSession().data?.person?.role === 'owner'
   const byClient = new Map<string, Problem[]>()
   for (const p of data?.problems ?? []) byClient.set(p.client_id, [...(byClient.get(p.client_id) ?? []), p])
   return (
@@ -22,6 +25,22 @@ export function Home() {
       {data ? (
         <>
           {/* Open alerts go here, above the rest, when they exist. */}
+          {data.deletions?.length ? (
+            <section>
+              <h2>Deleted by the site</h2>
+              <p className="quiet">These customers are clients, so their nodes stay as they are. Ask the client what they want.</p>
+              {seen.error ? <ErrorBox error={seen.error} /> : null}
+              <ul className="cards">
+                {data.deletions.map((d) => (
+                  <li key={d.delete_id}>
+                    <p><Link to={`/clients/${d.client.id}`}><strong>{d.client.name}</strong></Link>: {d.request_id ? <Link to={`/requests/${d.request_id}`}>one request</Link> : 'everything that the site had sent'}</p>
+                    <p className="quiet">Deleted <Time at={d.at} /></p>
+                    {owner ? <button type="button" disabled={seen.isPending} onClick={() => seen.mutate(d.delete_id)} aria-label={`Seen: ${d.client.name}`}>Seen</button> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {data.requests ? (
             <section>
               <h2>New requests from the site</h2>

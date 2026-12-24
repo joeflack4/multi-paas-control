@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
-import type { SiteRequestFull } from '../../shared/api.ts'
+import type { SiteRequestFull, SiteRequestGone } from '../../shared/api.ts'
 import { useSession } from '../data/auth.ts'
 import { EXPECTED, KINDS, REGIONS, SENSITIVE, STATES, useRequest, useSaveRequest, WORDINGS } from '../data/requests.ts'
 import { useSetups } from '../data/setups.ts'
@@ -104,9 +104,23 @@ function Next({ request, owner }: { request: SiteRequestFull; owner: boolean }) 
   )
 }
 
+/** Deleted: only its id and state are left. */
+function Gone({ request }: { request: SiteRequestGone }) {
+  return (
+    <>
+      <div className="head"><h1>A deleted request</h1><p className="quiet"><code>{request.request_id}</code></p></div>
+      <div className="statusline"><RequestState state={request.state} /></div>
+      <Notice>What the customer sent was deleted <Time at={request.deleted_at} />. The site asks for that, or it was too old. It can’t be brought back.</Notice>
+      {request.client ? <p>The customer is the client <Link to={`/clients/${request.client.id}`}>{request.client.name}</Link>. The client and its nodes stay as they are.</p> : null}
+      {request.setup_id ? <p><Link to={`/setups/${request.setup_id}`}>Open the setup of this request</Link></p> : null}
+    </>
+  )
+}
+
 export function RequestPage() {
   const { request: id = '' } = useParams()
-  const { data: request, error, isPending, refetch } = useRequest(id)
+  const { data, error, isPending, refetch } = useRequest(id)
+  const request = data?.deleted_at === null ? data : null
   const owner = useSession().data?.person?.role === 'owner'
   const sent = request?.contents
   const special = sent?.node && !['none', 'personal'].includes(sent.node.sensitive_data)
@@ -115,6 +129,7 @@ export function RequestPage() {
       <p className="crumbs"><Link to="/requests">Requests</Link> /</p>
       {isPending ? <Skeleton rows={6} /> : null}
       {error ? <ErrorBox error={error} onRetry={() => void refetch()} /> : null}
+      {data && data.deleted_at !== null ? <Gone request={data} /> : null}
       {request && sent ? (
         <>
           <div className="head"><h1 className="typed">{sent.company ?? sent.contact_name ?? sent.contact_email}</h1><p className="quiet">{KINDS[sent.kind]} · came <Time at={request.received_at} /></p></div>
@@ -151,7 +166,7 @@ export function RequestPage() {
           <h2>Payments of this customer</h2>
           <p className="quiet">Only shown. A payment never changes a node.</p>
           <Payments payments={request.payments} />
-          {request.deleted_at ? <p className="quiet">If this customer doesn’t become a client, all of this is deleted on <Time at={request.deleted_at} full />.</p> : null}
+          <p className="quiet">The site says when this is deleted.{request.delete_after ? <> If it says nothing more about this customer, Control deletes it on <Time at={request.delete_after} full />.</> : null}</p>
         </>
       ) : null}
     </>

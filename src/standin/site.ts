@@ -3,7 +3,7 @@ import { createPrivateKey, generateKeyPairSync, randomBytes, type KeyObject } fr
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { CONTROL, publicText, signPass, SITE } from '../shared/pass.ts'
-import type { SitePayment, SiteRequest } from '../shared/site-contract.ts'
+import type { SiteDelete, SitePayment, SiteRequest } from '../shared/site-contract.ts'
 
 export interface SiteKey { kid: string; key: KeyObject }
 export const newSiteKey = (): SiteKey => ({ kid: `site-${randomBytes(4).toString('hex')}`, key: generateKeyPairSync('ed25519').privateKey })
@@ -37,6 +37,7 @@ export function siteSender(url: string, { kid, key }: SiteKey, now = Date.now) {
     send,
     request: (request: SiteRequest) => send('POST', '/intake/v1/site/requests', 'request', request),
     payment: (payment: SitePayment) => send('POST', '/intake/v1/site/payment', 'request', payment),
+    delete: (wish: SiteDelete) => send('POST', '/intake/v1/site/delete', 'request', wish),
     state: (id: string) => send('GET', `/intake/v1/site/requests/${id}`, 'state'),
   }
 }
@@ -55,6 +56,7 @@ export function madeUpCustomer(who: { company: string; name: string; email: stri
     customer_id,
     newCustomer: (more?: Partial<SiteRequest>) => base('new_customer', more),
     payment: (status: 'none' | 'trial' | 'paid' | 'failed', more: Partial<SitePayment> = {}): SitePayment => ({ event_id: hex(), customer_id, plan: 'starter', payment: pay(status), at: at(), ...more }),
+    delete: (request_id: string | null = null): SiteDelete => ({ delete_id: hex(), customer_id, request_id, at: at() }),
     newNode: (more?: Partial<SiteRequest>) => base('new_node', {
       plan: 'starter', payment: pay('paid'),
       node: { name: 'Front desk helper', region: 'us', use: 'Answers questions about opening hours, and moves appointments.\nA person should agree before anything is cancelled.', expected_use: 'small', sensitive_data: 'personal' }, ...more,
