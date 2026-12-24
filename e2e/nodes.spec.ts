@@ -1,4 +1,4 @@
-import { expect, serve, test } from './helpers.ts'
+import { expect, noSidewaysScroll, serve, test } from './helpers.ts'
 
 test('the list: worst first, filter, check now, and no refresh by itself', async ({ page }) => {
   const mock = await serve(page)
@@ -196,4 +196,19 @@ test('a viewer can only look', async ({ page }) => {
   await page.goto(`/nodes/harbor-books-main/runs/${run.id}`)
   await expect(page.getByRole('button', { name: 'Stop this run' })).toBeDisabled()
   await expect(page.locator('#why-not')).toHaveText('Your role can only look.')
+})
+
+test('words of a node with line breaks and markup are shown as plain text', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  const mock = await serve(page)
+  const words = 'Closed <b>today</b>\n<img src=x onerror="document.title=1">\r\n\tBack on Monday'
+  const node = mock.world.nodes.find((n) => n.id === 'tidy-homes-main')!
+  node.status!.pauses[0]!.reason = words
+  node.status!.services[0]!.detail = words
+  await page.goto('/nodes/tidy-homes-main')
+  const plain = 'Closed <b>today</b> <img src=x onerror="document.title=1"> Back on Monday'
+  await expect(page.getByText(`Reason: ${plain}`)).toBeVisible()
+  await expect(page.locator('.services')).toContainText(plain)
+  await expect(page.locator('main img, main b')).toHaveCount(0)
+  await noSidewaysScroll(page)
 })
