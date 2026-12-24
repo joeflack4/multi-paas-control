@@ -1,4 +1,4 @@
-import { NASTY, OLD_REQUEST, REQUEST, SETUP } from './intake-fixtures.ts'
+import { DELETION, GONE_REQUEST, NASTY, OLD_REQUEST, REQUEST, SETUP } from './intake-fixtures.ts'
 import { expect, serve, test } from './helpers.ts'
 
 test('a request: what a stranger typed is only text, and money that isn\'t real says so', async ({ page }) => {
@@ -13,7 +13,7 @@ test('a request: what a stranger typed is only text, and money that isn\'t real 
   await expect(page.locator('blockquote')).toHaveText(NASTY)
   await expect(page.locator('main img, main blockquote a')).toHaveCount(0)
   await expect(page.locator('main')).toContainText('Sensitive data: Health.')
-  await expect(page.locator('main')).toContainText('all of this is deleted on')
+  await expect(page.locator('main')).toContainText('Control deletes it on')
   expect(alerts).toBe(0)
 })
 
@@ -99,4 +99,17 @@ test('a new request is on Home, and a client\'s payments on its page', async ({ 
   await expect(page).toHaveURL(new RegExp(`/requests/${REQUEST}$`))
   await page.goto('/clients/harbor-books')
   await expect(page.locator('main')).toContainText('STAND-IN: not real money')
+})
+
+test('the site deleted what a client had sent: said on Home until somebody ticks it off, and on the request', async ({ page }) => {
+  const mock = await serve(page)
+  await page.goto('/')
+  await page.getByRole('link', { name: 'one request' }).click()
+  await expect(page).toHaveURL(new RegExp(`${GONE_REQUEST}$`))
+  await expect(page.locator('main')).toContainText('The client and its nodes stay as they are.')
+  await expect(page.locator('main').getByRole('button', { name: /Save|Make|Start/ })).toHaveCount(0)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Seen: Harbor Books' }).click()
+  await expect(page.getByText('Deleted by the site')).toHaveCount(0)
+  expect(mock.calls).toContain(`POST /site-deletions/${DELETION}/seen`)
 })

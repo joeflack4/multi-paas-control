@@ -113,7 +113,7 @@ export const setupRoutes = (ask: NodeClient) => [
   route('post', '/api/setups', owner, Agreed.extend({ client_id: z.string().min(1).max(80), request_id: setup.nullable() }), ({ db, config, person }, input) => tx(db, async (client) => {
     if (!(await client.query('SELECT 1 FROM clients WHERE id = $1', [input.client_id])).rowCount) throw new Refused(404, 'not_found', 'There is no such client')
     if (input.request_id) {
-      const { rowCount } = await client.query('SELECT 1 FROM site_requests r JOIN site_customers c USING (customer_id) WHERE r.request_id = $1 AND c.client_id = $2', [input.request_id, input.client_id])
+      const { rowCount } = await client.query('SELECT 1 FROM site_requests r JOIN site_customers c USING (customer_id) WHERE r.request_id = $1 AND c.client_id = $2 AND r.deleted_at IS NULL', [input.request_id, input.client_id])
       if (!rowCount) throw new Refused(409, 'changed', 'Link the request to this client first')
     }
     const id = randomBytes(16).toString('hex')

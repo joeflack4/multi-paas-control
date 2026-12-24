@@ -157,6 +157,7 @@ export interface Home {
   nodes: NodeLine[] // Not healthy. Runs that wait for a person are in their last answers
   waiting: NodeLine[] // With runs that wait for a person, as last answered
   calls: Call[] // Started in the last 7 days, newest first
+  deletions: SiteDeletion[] | null // By the site, about clients, that nobody has ticked off. Null in the call view
   requests: SiteRequestLine[] | null // From the public site, that nobody looked at yet. Null in the call view
 }
 // GET  /api/home -> Home                                   Never asks a node
@@ -188,18 +189,23 @@ export interface SiteRequestLine {
   payment: SiteRequest['payment'] // How it stands now: the newest word about this customer
   state: SiteState; received_at: string; updated_at: string
   client: { id: string; name: string } | null
-  deleted_at: string | null // When it will be deleted, unless its customer becomes a client
+  delete_after: string | null // When Control deletes it if the site says nothing more. Null for a client
 }
 export interface SiteRequestFull extends SiteRequestLine {
-  contents: SiteRequest; message: string; node_url: string | null; payments: SitePaymentLine[]; setup_id: string | null
+  deleted_at: null; contents: SiteRequest; message: string; node_url: string | null; payments: SitePaymentLine[]; setup_id: string | null
 }
+/** What stays of a request when the site asked to delete it. */
+export interface SiteRequestGone { request_id: string; state: SiteState; deleted_at: string; client: ClientName | null; setup_id: string | null }
+/** The site deleted what it had sent about a customer who is a client by now. `request_id` null: everything. */
+export interface SiteDeletion { delete_id: string; at: string; request_id: string | null; client: ClientName }
 export interface ClientName { id: string; name: string }
 export interface PublicKeyLine { kid: string; public_key: string; created_at: string; retired_at: string | null }
-// GET  /api/requests?client                          -> {requests: SiteRequestLine[]}
-// GET  /api/requests/:request                        -> SiteRequestFull
+// GET  /api/requests?client                          -> {requests: SiteRequestLine[]}      Without the deleted ones
+// GET  /api/requests/:request                        -> SiteRequestFull | SiteRequestGone
 // POST /api/requests/:request/answer {state, message, node_url} -> SiteRequestFull      What the customer sees. Owners
 // POST /api/requests/:request/client {client_id, name | null}   -> SiteRequestFull      With a name: a new client. Owners
 // GET  /api/clients/:client/payments                 -> {payments: SitePaymentLine[]}   Newest first
+// POST /api/site-deletions/:deletion/seen {}         -> {ok: true}                     Takes it off Home. Owners
 // GET  /api/site-keys                                -> {keys: PublicKeyLine[]}
 
 export const Agreed = z.strictObject({ connection: z.enum(['full', 'read', 'off']), database: z.enum(['neon', 'cloudsql']) })

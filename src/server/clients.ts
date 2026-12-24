@@ -8,7 +8,7 @@ import type { ClientDetail, ClientInfo, ClientLine, Contact, Home, Note, Problem
 import { Refused, route } from './http.ts'
 import { listNodes } from './nodes.ts'
 import { addLine } from './record.ts'
-import { readRequests } from './requests.ts'
+import { readDeletions, readRequests } from './requests.ts'
 import { line, lines } from './words.ts'
 
 const viewer = { role: 'viewer' } as const
@@ -69,6 +69,7 @@ export function clientRoutes() {
         problems: await readProblems(db, only, true),
         nodes: nodes.filter((n) => n.state !== 'healthy'),
         waiting: nodes.filter((n) => (n.status?.counts.waiting ?? 0) > 0),
+        deletions: only ? null : await readDeletions(db),
         requests: only ? null : await readRequests(db, { state: 'received' }),
         calls: await callsWhere(db, `($1::text IS NULL OR k.client_id = $1) AND k.started_at > now() - interval '7 days'`, [only]),
       }

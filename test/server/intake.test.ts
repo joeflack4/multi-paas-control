@@ -2,7 +2,6 @@ import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { connect as plainConnection } from 'node:net'
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
-import { connect } from '../../src/server/db.ts'
 import { openIntake } from '../../src/server/intake.ts'
 import { cleanIntake } from '../../src/server/requests.ts'
 import { publicText, signPass } from '../../src/shared/pass.ts'
@@ -251,6 +250,9 @@ test('control_intake can add to its tables and look up keys, and nothing else', 
   expect(await may('SELECT contents FROM site_payments')).toBe(false)
   expect(await may('SELECT data FROM node_events')).toBe(false)
   expect(await may('SELECT jti FROM intake_passes')).toBe(false)
+  expect(await may('SELECT customer_id FROM site_deletes')).toBe(false)
+  for (const work of ['SELECT site_forget_old()', `SELECT site_forget('x', NULL)`, 'DELETE FROM site_requests', `UPDATE site_requests SET message = 'x'`]) expect(await may(work), work).toBe(false)
+  for (const table of ['site_requests', 'site_payments', 'site_deletes']) await expect(s.db.query(`DELETE FROM ${table}`), table).rejects.toThrow('permission denied')
   expect(await may(`INSERT INTO site_keys (kid, public_key) VALUES ('x', 'x')`)).toBe(false)
   expect(await may(`INSERT INTO record (person, kind, what, outcome) VALUES ('x', 'x', 'x', 'ok')`)).toBe(false)
   expect(await may(`INSERT INTO site_requests (request_id, customer_id, kind, contents, contents_sha256, state) VALUES ('${hex()}', 'x', 'x', '{}', 'x', 'ready')`)).toBe(false)
@@ -259,7 +261,7 @@ test('control_intake can add to its tables and look up keys, and nothing else', 
     WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND has_any_column_privilege('control_intake', c.oid, p.right)
     UNION SELECT c.relname || ' ' || p.right FROM pg_class c, unnest(ARRAY['DELETE', 'TRUNCATE']) p("right") WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v') AND has_table_privilege('control_intake', c.oid, p.right) ORDER BY 1`)
   expect(rows.map((r) => r.what)).toEqual([
-    'intake_nodes SELECT', 'intake_passes INSERT', 'node_event_keys SELECT', 'node_events INSERT', 'site_keys SELECT',
+    'intake_nodes SELECT', 'intake_passes INSERT', 'node_event_keys SELECT', 'node_events INSERT', 'site_deletes INSERT', 'site_deletes SELECT', 'site_keys SELECT',
     'site_payments INSERT', 'site_payments SELECT', 'site_requests INSERT', 'site_requests SELECT',
   ])
   await (await openIntake(s.intakeUrl)).end()
@@ -279,22 +281,106 @@ test('nothing of a request gets into a log, also when the database fails', async
   expect(said).not.toMatch(/Secret Company|robin/)
 })
 
-test('after 90 days, requests and payments of people who never became a client are gone. A client\'s stay', async () => {
-  const s = await server()
-  const { site } = await withSite(s)
-  const [stranger, client, recent] = [madeUpCustomer(who), madeUpCustomer(who), madeUpCustomer(who)]
-  for (const c of [stranger, client, recent]) { await site.request(c.newCustomer()); await site.payment(c.payment('paid')) }
-  await s.owner.query(`INSERT INTO clients (id, name) VALUES ('pine', 'Pine Dental')`)
-  await s.owner.query('INSERT INTO site_customers (customer_id, client_id) VALUES ($1, $2)', [client.customer_id, 'pine'])
-  const age = (days: number, id: string) => Promise.all(['site_requests', 'site_payments'].map((t) => s.owner.query(`UPDATE ${t} SET received_at = now() - make_interval(days => $1) WHERE customer_id = $2`, [days, id])))
-  await age(91, stranger.customer_id); await age(400, client.customer_id); await age(89, recent.customer_id)
-  await s.owner.query(`UPDATE intake_passes SET ends_at = now() - interval '1 day'`)
-  expect(await cleanIntake(s.db)).toEqual({ requests: 1, payments: 1 })
-  const { rows } = await s.owner.query('SELECT customer_id FROM site_requests UNION SELECT customer_id FROM site_payments')
-  expect(rows.map((r) => r.customer_id).sort()).toEqual([client.customer_id, recent.customer_id].sort())
-  expect((await s.owner.query('SELECT 1 FROM intake_passes')).rowCount).toBe(0)
-  expect((await record(s.owner)).length).toBe(0)
-  await connect(s.intakeUrl).end()
+describe('deleting, as the site asks', () => {
+  let s: Server, site: ReturnType<typeof siteSender>, owner: Awaited<ReturnType<Server['signedIn']>>
+  beforeAll(async () => { s = await server(); ({ site } = await withSite(s)); owner = await s.signedIn('owner') })
+  /** Everything that is kept about requests, payments, deletions and in the record, as text. */
+  const kept = async () => (await s.owner.query(`SELECT coalesce(string_agg(t::text, ' '), '') AS all FROM (SELECT to_jsonb(r) t FROM site_requests r UNION ALL SELECT to_jsonb(p) FROM site_payments p
+    UNION ALL SELECT to_jsonb(d) FROM site_deletes d UNION ALL SELECT to_jsonb(c) FROM record c) x`)).rows[0].all as string
+  const customer = async (company: string) => {
+    const c = madeUpCustomer({ company, name: `${company} Person`, email: `${company.toLowerCase()}@shop.example` })
+    const [first, node, payment] = [c.newCustomer(), c.newNode(), c.payment('paid')]
+    for (const answer of [await site.request(first), await site.payment(payment), await site.request(node)]) expect(answer.status).toBe(201)
+    return { ...c, first, node, payment }
+  }
+
+  test('one request: its contents go, its id and state stay, and the rest of the customer stays', async () => {
+    const c = await customer('Oneonly')
+    await owner.post(`/api/requests/${c.node.request_id}/answer`, { state: 'declined', message: 'Dear Oneonly', node_url: null })
+    const wish = c.delete(c.node.request_id)
+    expect(await site.delete(wish)).toEqual({ status: 200, body: { delete_id: wish.delete_id, taken: true } })
+    expect(await site.delete(wish)).toEqual({ status: 200, body: { delete_id: wish.delete_id, taken: true } })
+    expect((await site.state(c.node.request_id)).status).toBe(404)
+    expect((await site.state(c.first.request_id)).status).toBe(200)
+    const { rows: [row] } = await s.owner.query('SELECT * FROM site_requests WHERE request_id = $1', [c.node.request_id])
+    expect(row).toMatchObject({ state: 'declined', contents: null, message: '', node_url: null, contents_sha256: '' })
+    // It can't come again as something new
+    expect(await site.request(c.node)).toMatchObject({ status: 409, body: { code: 'different' } })
+    expect((await owner.get(`/api/requests/${c.node.request_id}`)).body).toEqual({ request_id: c.node.request_id, state: 'declined', deleted_at: expect.any(String), client: null, setup_id: null })
+    expect((await owner.get('/api/requests')).body.requests.map((r: any) => r.request_id)).not.toContain(c.node.request_id)
+    expect((await owner.post(`/api/requests/${c.node.request_id}/answer`, { state: 'ready', message: 'x', node_url: null })).status).toBe(409)
+    expect((await owner.post(`/api/requests/${c.node.request_id}/client`, { client_id: 'gone', name: 'Gone' })).status).toBe(409)
+    expect((await record(s.owner)).filter((l) => l.kind === 'site.deleted')).toMatchObject([{ person: 'Public site', what: `Deleted what came with request ${c.node.request_id}`, outcome: 'ok' }])
+    expect((await owner.get('/api/record/check')).body.ok).toBe(true)
+  })
+
+  test('everything: nothing of the customer is left anywhere, not even their id', async () => {
+    const c = await customer('Everything')
+    expect((await site.delete(c.delete())).status).toBe(200)
+    expect(await kept()).not.toMatch(new RegExp(`Everything Person|everything@|${c.customer_id}`))
+    for (const r of [c.first, c.node]) expect((await site.state(r.request_id)).status).toBe(404)
+    expect(await site.payment({ ...c.payment, event_id: hex() })).toMatchObject({ status: 404, body: { code: 'not_found' } })
+    expect((await owner.get('/api/home')).body.deletions).toEqual([])
+  })
+
+  test('a client stays, with its node, and somebody is told until they tick it off', async () => {
+    const c = await customer('Becomes')
+    await owner.post(`/api/requests/${c.node.request_id}/client`, { client_id: 'becomes', name: 'A Client' })
+    const { node } = await withNode(s, 'becomes-main')
+    const wish = c.delete()
+    expect((await site.delete(wish)).status).toBe(200)
+    expect(await kept()).not.toMatch(/Becomes Person|becomes@/)
+    expect((await owner.get('/api/clients/becomes')).body.client.name).toBe('A Client')
+    expect((await owner.get('/api/clients/becomes/payments')).body.payments).toEqual([])
+    expect(node.seen).toHaveLength(0)
+    expect((await owner.get(`/api/requests/${c.node.request_id}`)).body.client).toEqual({ id: 'becomes', name: 'A Client' })
+    expect((await owner.get('/api/home')).body.deletions).toEqual([{ delete_id: wish.delete_id, at: expect.any(String), request_id: null, client: { id: 'becomes', name: 'A Client' } }])
+    expect((await record(s.owner)).at(-1)).toMatchObject({ kind: 'site.deleted', client_id: 'becomes' })
+    const seen = `/api/site-deletions/${wish.delete_id}/seen`
+    expect((await (await s.signedIn('helper')).post(seen)).status).toBe(403)
+    expect((await owner.post(seen)).status).toBe(200)
+    expect((await owner.post(seen)).status).toBe(404)
+    expect((await owner.get('/api/home')).body.deletions).toEqual([])
+  })
+
+  test('nothing to delete, somebody else\'s request, or another wish with the same id', async () => {
+    const [a, b] = [await customer('Alpha'), await customer('Beta')]
+    const lines = (await record(s.owner)).length
+    expect((await site.delete(madeUpCustomer(who).delete())).status).toBe(200)
+    expect((await site.delete(a.delete(b.node.request_id))).status).toBe(200)
+    expect((await site.state(b.node.request_id)).status).toBe(200)
+    expect(await record(s.owner)).toHaveLength(lines)
+    const wish = a.delete(a.first.request_id)
+    await site.delete(wish)
+    expect(await site.delete({ ...wish, request_id: null })).toMatchObject({ status: 409, body: { code: 'different' } })
+    expect((await site.state(a.node.request_id)).status).toBe(200)
+  })
+
+  test('a repeat doesn\'t delete what came in between', async () => {
+    const c = await customer('Later')
+    const wish = c.delete()
+    await site.delete(wish)
+    const again = c.newCustomer()
+    await site.request(again)
+    expect((await site.delete(wish)).status).toBe(200)
+    expect((await site.state(again.request_id)).status).toBe(200)
+  })
+
+  test('the safety net: 27 months after the site last sent anything, and never for a client', async () => {
+    const [quiet, paying, client] = [await customer('Quiet'), await customer('Paying'), await customer('Clientele')]
+    await owner.post(`/api/requests/${client.node.request_id}/client`, { client_id: 'clientele', name: 'Clientele' })
+    const age = (table: string, months: number, id: string) => s.owner.query(`UPDATE ${table} SET received_at = now() - make_interval(months => $1, days => 1) WHERE customer_id = $2`, [months, id])
+    for (const c of [quiet, paying, client]) { await age('site_requests', 27, c.customer_id); await age('site_payments', 27, c.customer_id) }
+    await age('site_payments', 26, paying.customer_id)
+    await s.owner.query(`UPDATE intake_passes SET ends_at = now() - interval '1 day'`)
+    expect(await cleanIntake(s.db)).toBe(1)
+    expect(await kept()).not.toMatch(/Quiet Person/)
+    expect(await kept()).toMatch(/Paying Person/)
+    expect(await kept()).toMatch(/Clientele Person/)
+    expect((await s.owner.query('SELECT 1 FROM intake_passes')).rowCount).toBe(0)
+    expect((await record(s.owner)).at(-1)).toMatchObject({ kind: 'site.deleted', person: 'Control' })
+    expect(await cleanIntake(s.db)).toBe(0)
+  })
 })
 
 test('outside development, its database must prove who it is, and without one nothing is taken in', async () => {

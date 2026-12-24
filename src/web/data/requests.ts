@@ -1,14 +1,17 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import type { PublicKeyLine, SitePaymentLine, SiteRequestFull, SiteRequestLine } from '../../shared/api.ts'
+import type { PublicKeyLine, SitePaymentLine, SiteRequestFull, SiteRequestGone, SiteRequestLine } from '../../shared/api.ts'
 import { api } from './api.ts'
 import { queryClient } from './client.ts'
 
 export const useRequests = () =>
   useQuery({ queryKey: ['requests'], queryFn: async () => (await api<{ requests: SiteRequestLine[] }>('/requests')).requests, refetchInterval: 60_000 })
-export const useRequest = (id: string) => useQuery({ queryKey: ['request', id], queryFn: () => api<SiteRequestFull>(`/requests/${encodeURIComponent(id)}`) })
+export const useRequest = (id: string) => useQuery({ queryKey: ['request', id], queryFn: () => api<SiteRequestFull | SiteRequestGone>(`/requests/${encodeURIComponent(id)}`) })
 export const useClientPayments = (client: string) =>
   useQuery({ queryKey: ['client', client, 'payments'], queryFn: async () => (await api<{ payments: SitePaymentLine[] }>(`/clients/${encodeURIComponent(client)}/payments`)).payments })
 export const useSiteKeys = () => useQuery({ queryKey: ['site-keys'], queryFn: async () => (await api<{ keys: PublicKeyLine[] }>('/site-keys')).keys })
+
+export const useSeen = () =>
+  useMutation({ mutationFn: (deletion: string) => api(`/site-deletions/${encodeURIComponent(deletion)}/seen`, {}), onSuccess: () => queryClient.invalidateQueries({ queryKey: ['home'] }) })
 
 /** Saved at once: what the customer sees, or which client this is. */
 export const useSaveRequest = (id: string, what: 'answer' | 'client') =>

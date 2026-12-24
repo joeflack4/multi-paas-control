@@ -48,7 +48,7 @@ describe('requests', () => {
     const { request, path } = await arrived()
     const { body } = await viewer.get(path)
     expect(body).toMatchObject({ contents: request, state: 'received', client: null, payment: { mode: 'standin' }, setup_id: null })
-    expect(Date.parse(body.deleted_at) - Date.parse(body.received_at)).toBe(90 * 86_400_000)
+expect(body).toMatchObject({ deleted_at: null, delete_after: expect.stringMatching(/Z$/) })
     expect((await viewer.get('/api/requests')).body.requests[0]).toMatchObject({ request_id: request.request_id, sensitive_data: 'personal' })
 
     const say = (more = {}) => ({ state: 'needs_customer', message: 'Which app will use it?\nThank you.', node_url: null, ...more })
@@ -76,7 +76,7 @@ describe('requests', () => {
     expect((await helper.post(path, { client_id: 'tidy', name: 'Tidy Homes' })).status).toBe(403)
     expect((await owner.post(path, { client_id: 'Tidy Homes; DROP', name: 'Tidy' })).status).toBe(422)
     expect((await owner.post(path, { client_id: 'tidy', name: null })).status).toBe(404)
-    expect((await owner.post(path, { client_id: 'tidy', name: 'Tidy Homes' })).body).toMatchObject({ client: { id: 'tidy', name: 'Tidy Homes' }, deleted_at: null })
+    expect((await owner.post(path, { client_id: 'tidy', name: 'Tidy Homes' })).body).toMatchObject({ client: { id: 'tidy', name: 'Tidy Homes' }, delete_after: null })
     expect(await owner.post(path, { client_id: 'tidy', name: 'Again' })).toMatchObject({ status: 422, body: { fields: ['client_id'] } })
     const later = c.newNode()
     await site.request(later)
@@ -285,6 +285,8 @@ test('in the call view, none of this shows, whoever it is about', async () => {
   const node = { type: 'node.create', setup_id: mine.id, node_id: 'sneaky-main', label: 'main', environment: 'test', base_url: 'https://x.example', region: null }
   for (const action of [node, { type: 'site_key.add', kid: 'sneaky', public_key: publicKey() }]) expect((await joe.post('/api/actions/preview', { action })).status).toBe(404)
   expect((await joe.get('/api/home')).body.requests).toBeNull()
+  expect((await joe.get('/api/home')).body.deletions).toBeNull()
+  expect((await joe.post(`/api/site-deletions/${'a'.repeat(32)}/seen`)).body.code).toBe('call_view')
   expect((await joe.get(`/api/clients/${mine.client_id}/payments`)).body.payments).toHaveLength(1)
   expect((await joe.get(`/api/clients/${other.client_id}/payments`)).status).toBe(404)
 })

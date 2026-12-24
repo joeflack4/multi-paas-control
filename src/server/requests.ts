@@ -1,64 +1,79 @@
 /** Requests from the public site, for people. Everything a customer typed is only passed on as text: it never becomes an id, a name of a file or a command. */
 import { z } from 'zod'
-import { ClientId, type PublicKeyLine, type SitePaymentLine, type SiteRequestFull, type SiteRequestLine } from '../shared/api.ts'
+import { ClientId, type PublicKeyLine, type SitePaymentLine, type SiteDeletion, type SiteRequestFull, type SiteRequestGone, type SiteRequestLine } from '../shared/api.ts'
 import { SiteState, type SitePayment, type SiteRequest } from '../shared/site-contract.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
 import { addLine } from './record.ts'
 import { line } from './words.ts'
 
-/** Requests of people who never became a client, and what the site said about their payments, are deleted after this. */
-export const KEEP_DAYS = 90
-
-interface Row {
-  request_id: string; customer_id: string; contents: SiteRequest; state: SiteRequestLine['state']; message: string; node_url: string | null
-  received_at: Date; updated_at: Date; client_id: string | null; client_name: string | null; setup_id: string | null
+type Row = Kept | Gone
+interface Gone extends Omit<Kept, 'customer_id' | 'contents' | 'deleted_at'> { customer_id: string | null; contents: null; deleted_at: Date }
+interface Kept {
+  request_id: string; customer_id: string; contents: SiteRequest; deleted_at: null; state: SiteRequestLine['state']; message: string; node_url: string | null
+  received_at: Date; updated_at: Date; delete_after: Date; client_id: string | null; client_name: string | null; setup_id: string | null
 }
-const SELECT = `SELECT r.request_id, r.customer_id, r.contents, r.state, r.message, r.node_url, r.received_at, r.updated_at, c.id AS client_id, c.name AS client_name, s.id AS setup_id
+const SELECT = `SELECT r.request_id, r.customer_id, r.contents, r.state, r.message, r.node_url, r.received_at, r.updated_at, r.deleted_at, c.id AS client_id, c.name AS client_name, s.id AS setup_id,
+  (SELECT l.at + interval '27 months' FROM site_last_sent l WHERE l.customer_id = r.customer_id) AS delete_after
   FROM site_requests r LEFT JOIN site_customers sc ON sc.customer_id = r.customer_id LEFT JOIN clients c ON c.id = sc.client_id LEFT JOIN setups s ON s.request_id = r.request_id`
 
 /** Every word about payment for these customers, newest first: events, and what came with a request. */
 async function payments(db: Client, customers: string[]): Promise<Map<string, SitePaymentLine[]>> {
   const { rows } = await db.query<{ customer_id: string; event_id: string | null; at: Date; contents: Pick<SitePayment, 'plan'> & { payment: SiteRequest['payment'] } }>(
     `SELECT customer_id, event_id, happened_at AS at, contents, n FROM site_payments WHERE customer_id = ANY($1)
-     UNION ALL SELECT customer_id, NULL, least((contents->>'created_at')::timestamptz, received_at), contents, 0 FROM site_requests WHERE customer_id = ANY($1) AND contents->'payment' <> 'null'
+     UNION ALL SELECT customer_id, NULL, least((contents->>'created_at')::timestamptz, received_at), contents, 0 FROM site_requests WHERE customer_id = ANY($1) AND deleted_at IS NULL AND contents->'payment' <> 'null'
      ORDER BY at DESC, n DESC`, [customers])
   const found = new Map<string, SitePaymentLine[]>(customers.map((c) => [c, []]))
   for (const r of rows) found.get(r.customer_id)!.push({ event_id: r.event_id, at: r.at.toISOString(), plan: r.contents.plan, payment: r.contents.payment })
   return found
 }
 
-function toLine(row: Row, paid: SitePaymentLine[]): SiteRequestLine {
+function toLine(row: Kept, paid: SitePaymentLine[]): SiteRequestLine {
   const { kind, company, contact_name, contact_email, contact_email_verified, plan, node } = row.contents
   return {
     request_id: row.request_id, kind, company, contact_name, contact_email, contact_email_verified, plan, sensitive_data: node?.sensitive_data ?? null, payment: paid[0]?.payment ?? null,
     state: row.state, received_at: row.received_at.toISOString(), updated_at: row.updated_at.toISOString(),
     client: row.client_id ? { id: row.client_id, name: row.client_name! } : null,
-    deleted_at: row.client_id ? null : new Date(row.received_at.getTime() + KEEP_DAYS * 86_400_000).toISOString(),
+    delete_after: row.client_id ? null : row.delete_after.toISOString(),
   }
 }
 
 /** Newest first. */
 export async function readRequests(db: Client, f: { client?: string; state?: SiteRequestLine['state'] }): Promise<SiteRequestLine[]> {
-  const { rows } = await db.query<Row>(`${SELECT} WHERE ($1::text IS NULL OR c.id = $1) AND ($2::text IS NULL OR r.state = $2) ORDER BY r.received_at DESC, r.request_id LIMIT 500`, [f.client, f.state])
+  const { rows } = await db.query<Kept>(`${SELECT} WHERE r.deleted_at IS NULL AND ($1::text IS NULL OR c.id = $1) AND ($2::text IS NULL OR r.state = $2) ORDER BY r.received_at DESC, r.request_id LIMIT 500`, [f.client, f.state])
   const paid = await payments(db, [...new Set(rows.map((r) => r.customer_id))])
   return rows.map((r) => toLine(r, paid.get(r.customer_id)!))
 }
 
-async function full(db: Client, id: string): Promise<SiteRequestFull> {
+async function full(db: Client, id: string): Promise<SiteRequestFull | SiteRequestGone> {
   const { rows: [row] } = await db.query<Row>(`${SELECT} WHERE r.request_id = $1`, [id])
   if (!row) throw new Refused(404, 'not_found', 'There is no such request')
+  if (row.contents === null) {
+    return { request_id: row.request_id, state: row.state, deleted_at: row.deleted_at.toISOString(), client: row.client_id ? { id: row.client_id, name: row.client_name! } : null, setup_id: row.setup_id }
+  }
   const paid = (await payments(db, [row.customer_id])).get(row.customer_id)!
-  return { ...toLine(row, paid), contents: row.contents, message: row.message, node_url: row.node_url, payments: paid, setup_id: row.setup_id }
+  return { ...toLine(row, paid), deleted_at: null, contents: row.contents, message: row.message, node_url: row.node_url, payments: paid, setup_id: row.setup_id }
 }
 
-/** At start and once a day. Also forgets passes that have ended. */
-export async function cleanIntake(db: Db): Promise<{ requests: number; payments: number }> {
-  const old = (table: string) => `DELETE FROM ${table} t WHERE t.received_at < now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM site_customers c WHERE c.customer_id = t.customer_id)`
-  const requests = await db.query(old('site_requests'), [KEEP_DAYS])
-  const paid = await db.query(old('site_payments'), [KEEP_DAYS])
+/** At start and once a day: the safety net for what the site never asks to delete, 27 months after it last sent anything about somebody. Returns how many customers. */
+export async function cleanIntake(db: Db): Promise<number> {
+  const { rows: [row] } = await db.query<{ n: number }>('SELECT site_forget_old() AS n')
   await db.query(`DELETE FROM intake_passes WHERE ends_at < now() - interval '10 minutes'`)
-  return { requests: requests.rowCount ?? 0, payments: paid.rowCount ?? 0 }
+  return row!.n
+}
+
+export async function readDeletions(db: Client): Promise<SiteDeletion[]> {
+  const { rows } = await db.query<{ delete_id: string; at: Date; request_id: string | null; client_id: string; client_name: string }>(
+    `SELECT d.delete_id, d.received_at AS at, d.request_id, c.id AS client_id, c.name AS client_name FROM site_deletes d JOIN clients c ON c.id = d.client_id WHERE d.seen_at IS NULL ORDER BY d.received_at DESC LIMIT 100`)
+  return rows.map((r) => ({ delete_id: r.delete_id, at: r.at.toISOString(), request_id: r.request_id, client: { id: r.client_id, name: r.client_name } }))
+}
+
+/** Locked: the site may ask to delete it at the same moment. */
+async function there(db: Client, id: string): Promise<{ customer_id: string }> {
+  const { rows: [row] } = await db.query<{ customer_id: string; deleted_at: Date | null }>('SELECT customer_id, deleted_at FROM site_requests WHERE request_id = $1 FOR NO KEY UPDATE', [id])
+  if (!row) throw new Refused(404, 'not_found', 'There is no such request')
+  if (row.deleted_at) throw new Refused(409, 'changed', 'The site deleted this request')
+  return row
 }
 
 const viewer = { role: 'viewer' } as const
@@ -77,9 +92,9 @@ export const requestRoutes = () => [
   // Saved at once. The record says that it changed, not the words: it's kept forever, and a request isn't
   route('post', '/api/requests/:request/answer', owner, z.strictObject({ request, state: SiteState, message, node_url: https.nullable() })
     .refine((r) => r.node_url === null || r.state === 'ready', { path: ['node_url'] }), ({ db, person }, input) => tx(db, async (client) => {
-    const { rowCount } = await client.query('UPDATE site_requests SET state = $2, message = $3, node_url = $4, updated_at = now() WHERE request_id = $1',
+    await there(client, input.request)
+    await client.query('UPDATE site_requests SET state = $2, message = $3, node_url = $4, updated_at = now() WHERE request_id = $1',
       [input.request, input.state, input.message, input.node_url])
-    if (!rowCount) throw new Refused(404, 'not_found', 'There is no such request')
     const now = await full(client, input.request)
     await addLine(client, { person, kind: 'request.answer', what: `Told the customer of request ${input.request}: ${input.state.replaceAll('_', ' ')}`, client_id: now.client?.id, outcome: 'ok' })
     return now
@@ -87,8 +102,7 @@ export const requestRoutes = () => [
 
   // The id is what the person typed here. With a name it's a new client, without one it must exist
   route('post', '/api/requests/:request/client', owner, z.strictObject({ request, client_id: ClientId, name: line(120).nullable() }), ({ db, person }, input) => tx(db, async (client) => {
-    const { rows: [row] } = await client.query<{ customer_id: string }>('SELECT customer_id FROM site_requests WHERE request_id = $1', [input.request])
-    if (!row) throw new Refused(404, 'not_found', 'There is no such request')
+    const row = await there(client, input.request)
     const { rowCount: started } = await client.query('SELECT 1 FROM setups s JOIN site_requests r USING (request_id) WHERE r.customer_id = $1 AND s.client_id <> $2', [row.customer_id, input.client_id])
     if (started) throw new Refused(409, 'changed', 'A setup for this customer has started already, under another client')
     const say = (what: string) => addLine(client, { person, kind: 'client.linked', what, client_id: input.client_id, outcome: 'ok' })
@@ -107,6 +121,12 @@ export const requestRoutes = () => [
     const all = [...(await payments(db, rows.map((r) => r.customer_id))).values()].flat()
     return { payments: all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)) }
   }),
+  route('post', '/api/site-deletions/:deletion/seen', owner, z.strictObject({ deletion: request }), ({ db, person }, input) => tx(db, async (client) => {
+    const { rows: [row] } = await client.query<{ client_id: string }>('UPDATE site_deletes SET seen_at = now() WHERE delete_id = $1 AND client_id IS NOT NULL AND seen_at IS NULL RETURNING client_id', [input.deletion])
+    if (!row) throw new Refused(404, 'not_found', 'There is no such deletion')
+    await addLine(client, { person, kind: 'site.seen', what: 'Saw that the site deleted what it had sent about this client', client_id: row.client_id, outcome: 'ok' })
+    return { ok: true }
+  })),
   route('get', '/api/site-keys', viewer, z.strictObject({}), async ({ db }) => ({
     keys: (await db.query<PublicKeyLine>('SELECT kid, public_key, created_at, retired_at FROM site_keys ORDER BY retired_at IS NOT NULL, created_at DESC')).rows,
   })),

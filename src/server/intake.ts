@@ -6,7 +6,7 @@
 import { Router, type NextFunction, type Request, type Response } from 'express'
 import { NodeEvents } from '../shared/node-protocol.ts'
 import { CONTROL, sha256, SITE, verifyPass, type PassClaims } from '../shared/pass.ts'
-import { SitePayment, SiteRequest, type SiteRequestState } from '../shared/site-contract.ts'
+import { SiteDelete, SitePayment, SiteRequest, type SiteRequestState } from '../shared/site-contract.ts'
 import { connect, tx, type Client, type Db } from './db.ts'
 import { knownData } from './event-words.ts'
 import { limiter, Refused } from './http.ts'
@@ -92,7 +92,7 @@ async function keysFor(db: Db, who: Who, kid: string): Promise<{ iss: string; ke
   return rows
 }
 
-const STATE = 'SELECT request_id, state, updated_at, message, node_url FROM site_requests WHERE request_id = $1'
+const STATE = 'SELECT request_id, state, updated_at, message, node_url FROM site_requests WHERE request_id = $1 AND deleted_at IS NULL'
 async function stateOf(db: Client, requestId: string): Promise<SiteRequestState> {
   const { rows: [row] } = await db.query<Omit<SiteRequestState, 'updated_at'> & { updated_at: Date }>(STATE, [requestId])
   if (!row) throw notFound()
@@ -133,6 +133,19 @@ async function takePayment(db: Db, body: Buffer): Promise<Answer> {
     'INSERT INTO site_payments (event_id, customer_id, contents, contents_sha256, at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
     [sent.event_id, sent.customer_id, sent, hash, at])
   return rowCount ? [201, answer] : (await before())!
+}
+
+/** Only writes down the wish. The database deletes in the same step (migrations/005_site_delete.sql), so this user can't. */
+async function takeDelete(db: Db, body: Buffer): Promise<Answer> {
+  const sent = understood(body, SiteDelete)
+  const hash = contentsHash(sent)
+  const { rowCount } = await db.query('INSERT INTO site_deletes (delete_id, contents_sha256, customer_id, request_id, at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING',
+    [sent.delete_id, hash, sent.customer_id, sent.request_id, year(sent.at)])
+  if (!rowCount) {
+    const { rows: [old] } = await db.query<{ contents_sha256: string }>('SELECT contents_sha256 FROM site_deletes WHERE delete_id = $1', [sent.delete_id])
+    if (old?.contents_sha256 !== hash) throw new No(409, 'different', 'This delete_id was sent before with other contents')
+  }
+  return [200, { delete_id: sent.delete_id, taken: true }]
 }
 
 /** Keeps each event once. With the connection off, only word of the connection itself is taken. Nothing here ever asks or changes a node. */
@@ -194,6 +207,7 @@ export function intakeRoutes({ db, now = Date.now, perAddress = 600, perKey = 30
     return [200, await stateOf(db, id)]
   }))
   router.post('/v1/site/payment', signed('site', 'request', MAX_REQUEST, (body) => takePayment(db, body)))
+  router.post('/v1/site/delete', signed('site', 'request', MAX_REQUEST, (body) => takeDelete(db, body)))
   router.post('/v1/node-events', signed('node', 'event', MAX_EVENTS, (body, node) => takeEvents(db, body, node)))
   // There is nothing to read here, and only a node gets to know that
   router.get('/v1/node-events', signed('node', 'read', MAX_EVENTS, async () => { throw notFound() }))
