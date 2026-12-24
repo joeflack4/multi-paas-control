@@ -3,7 +3,10 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { NodeLine, Overview as Data, Part, TimelineLine } from '../../../shared/api.ts'
 import { unusualChange } from '../../../shared/unusual.ts'
-import { duration, reason, sentence, usd, whole } from '../../data/format.ts'
+import { useSession } from '../../data/auth.ts'
+import { duration, reason, sentence, whole } from '../../data/format.ts'
+import { LIMITS } from '../../data/limits.ts'
+import { blocked } from '../../data/may.ts'
 import { useOverview } from '../../data/call.ts'
 import { can } from '../../data/nodes.ts'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
@@ -88,9 +91,44 @@ function Waited({ since }: { since: string }) {
   return <>{duration(Math.max(0, Math.round((now - Date.parse(since)) / 60_000)) * 60_000).replace(/ 0 s$/, '')}</>
 }
 
-const LIMITS: Record<string, [string, (n: number) => string]> = {
-  model_calls_per_run: ['Model calls for one run', whole], usd_per_run: ['Cost of one run', usd], usd_per_day: ['Cost today', usd],
-  usd_per_day_per_company: ['Cost today, the dearest company', usd], runs_per_minute: ['Runs in the last minute', whole],
+/** Links to what can be done at this node. What can't be done now says why, and isn't a link. */
+function CanDo({ node }: { node: NodeLine }) {
+  const person = useSession().data?.person
+  const status = node.state === 'switched_off' ? null : node.status
+  const running = status && !status.counts.running ? 'No run is working.' : null
+  const waiting = status && !status.counts.waiting ? 'Nothing is waiting.' : null
+  const resume = status && !status.pauses.some((p) => p.via === 'control')
+    ? (status.pauses.length ? 'Only the client can resume what the client paused.' : 'Nothing is paused.') : null
+  const text = node.state === 'switched_off' ? 'The client switched this node off.' : !can(node, 'text') ? 'This node’s version can’t show text.'
+    : !person?.may_read_text ? 'You haven’t been allowed to read text.' : status && !status.connection.text ? 'The client doesn’t allow it. Open a run to see what to ask them.' : null
+  const decide = blocked(node, person, 'decide', 'helper') ?? waiting ?? (!person?.may_decide ? 'You haven’t been allowed to approve or refuse.'
+    : status && status.connection.decisions !== true ? 'The client doesn’t allow it. Open a run to see what to ask them.' : null)
+  // A reason that only needs words with the client still leads to the page that has them
+  const items: [string, string, string | null, boolean?][] = [
+    ['Stop a working run', 'runs?status=running', blocked(node, person, 'stop', 'helper') ?? running],
+    ['Stop a waiting run', 'runs?status=waiting_for_approval', blocked(node, person, 'stop', 'helper') ?? waiting],
+    ['Approve or refuse what waits', 'runs?status=waiting_for_approval', decide, !!decide?.includes('Open a run')],
+    ['Try a failed run again', 'runs?status=failed', blocked(node, person, 'retry', 'owner')],
+    ['Pause an agent', 'agents', blocked(node, person, 'pause', 'helper')],
+    ['Make a tool stricter', 'agents', blocked(node, person, 'tools', 'helper')],
+    ['Resume what is paused', 'agents', blocked(node, person, 'pause', 'owner') ?? resume],
+    ['Change a limit', 'limits', blocked(node, person, 'set_limits', 'owner')],
+    ['Look at a run’s text', 'runs', text, !!text?.includes('Open a run')],
+  ]
+  return (
+    <section aria-label="What can I do now?">
+      <h2>What can I do now?</h2>
+      <ul>
+        {items.map(([words, to, why, link]) => (
+          <li key={words}>
+            {why && !link ? <span aria-disabled="true">{words}</span> : <Link to={to}>{words}</Link>}
+            {why ? <span className="quiet"> · {why}</span> : null}
+          </li>
+        ))}
+        <li><Link to="record">See what was done from Control</Link></li>
+      </ul>
+    </section>
+  )
 }
 
 export function Overview() {
@@ -127,7 +165,7 @@ export function Overview() {
               </>
             ) : <p className="empty">No failed runs in the last 24 hours.</p>}
           </Section>
-          <Section title="Wrong answers, not failures" part={data?.unusual} more={<Link to="charts">Charts</Link>}>
+          <Section title="What is unusual" part={data?.unusual} more={<Link to="charts">Charts</Link>}>
             {(unusual) => unusual.length ? (
               <ul className="unusual">
                 {unusual.map((u) => (
@@ -176,14 +214,7 @@ export function Overview() {
           )}
         </Section>
       )}
-      <section aria-label="What can I do now?">
-        <h2>What can I do now?</h2>
-        <ul>
-          {off || !can(node, 'stop') ? null : <li><Link to="runs?status=running">Stop a working run</Link></li>}
-          {off || !can(node, 'stop') ? null : <li><Link to="runs?status=waiting_for_approval">Stop a waiting run</Link></li>}
-          <li><Link to="record">See what was done from Control</Link></li>
-        </ul>
-      </section>
+      <CanDo node={node} />
       <ClientSummary key={`summary-${node.id}`} node={node} />
     </>
   )

@@ -1,41 +1,18 @@
 import { useState } from 'react'
 import { Link, useParams } from 'react-router'
-import type { NodeLine, Person, Run } from '../../shared/api.ts'
-import { useSession } from '../data/auth.ts'
+import type { NodeLine, Run, RunText } from '../../shared/api.ts'
 import { chars, duration, reason, sentence, usd, whole } from '../data/format.ts'
-import { can, useNode } from '../data/nodes.ts'
+import { useNode, useRefresh } from '../data/nodes.ts'
 import { useRun } from '../data/runs.ts'
-import { ActionDialog } from '../ui/ActionDialog.tsx'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, RunBadge } from '../ui/Badge.tsx'
 import { ClientTime, Time } from '../ui/Time.tsx'
 import { NodeBanners } from './node/Banners.tsx'
+import { useFreshNode } from './node/Node.tsx'
+import { RunActions } from './RunActions.tsx'
+import { TextLook, UsersText } from './RunText.tsx'
 
-/** Why stopping isn't possible, or null. The server decides again in any case. */
-function whyNot(node: NodeLine, person: Person | null | undefined): string | null {
-  if (node.status?.connection.mode === 'read') return 'The client turned changes off at the node.'
-  if (node.state === 'unreachable') return 'The node is unreachable.'
-  if (person?.role === 'viewer') return 'Your role can only look.'
-  return null
-}
-
-function Actions({ node, run }: { node: NodeLine; run: Run }) {
-  const person = useSession().data?.person
-  const [open, setOpen] = useState(false)
-  const live = run.status === 'running' || run.status === 'waiting_for_approval'
-  if (node.state === 'switched_off' || (!live && !open)) return null
-  if (!can(node, 'stop')) return <p className="quiet">This node’s version can’t stop runs.</p>
-  const why = run.stopping ? 'It was already asked to stop.' : whyNot(node, person)
-  return (
-    <div className="actions">
-      {live ? <button type="button" className="danger" disabled={!!why} aria-describedby={why ? 'why-not' : undefined} onClick={() => setOpen(true)}>Stop this run</button> : null}
-      {why && live ? <span id="why-not" className="quiet">{why}</span> : null}
-      {open ? <ActionDialog action={{ type: 'run.stop', node_id: node.id, run_id: run.id }} onClose={() => setOpen(false)} /> : null}
-    </div>
-  )
-}
-
-function Step({ step }: { step: Run['steps'][number] }) {
+function Step({ step, words }: { step: Run['steps'][number]; words: RunText['steps'][number] | undefined }) {
   const lengths = [
     step.arguments_chars !== null ? chars('Arguments', step.arguments_chars) : null,
     step.result_chars !== null ? chars('Result', step.result_chars) : null,
@@ -63,6 +40,9 @@ function Step({ step }: { step: Run['steps'][number] }) {
         {step.outcome ? <p>Outcome: {sentence(step.outcome)}</p> : null}
         {lengths.length ? <p className="quiet">{lengths.join(' · ')}</p> : null}
         {numbers.length ? <p className="quiet">{numbers.join(' · ')}</p> : null}
+        <UsersText label="The model’s words" value={words?.text} />
+        <UsersText label="Arguments" value={words?.arguments} />
+        <UsersText label="Result" value={words?.result} />
       </div>
     </li>
   )
@@ -70,6 +50,9 @@ function Step({ step }: { step: Run['steps'][number] }) {
 
 function Body({ node, run }: { node: NodeLine; run: Run }) {
   const restricted = Object.entries(run.tools)
+  const [text, setText] = useState<RunText | null>(null) // Only here, so that leaving the page forgets it
+  const facts = run.approval?.evidence ?? []
+  const yes = facts.filter((e) => e.ok).length
   return (
     <>
       <div className="statusline">
@@ -77,15 +60,26 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         {run.reason_code ? <strong>{reason(run.reason_code)}</strong> : null}
         {run.waiting_for ? <span>A person has to decide about <code>{run.waiting_for}</code></span> : null}
       </div>
-      <Actions node={node} run={run} />
+      <RunActions node={node} run={run} />
+      <TextLook node={node} run={run} text={text} onText={setText} />
+      {text ? (
+        <section className="box" aria-label="Message and answer">
+          <h2>Message and answer</h2>
+          <UsersText label="Message" value={text.message} />
+          <UsersText label="Answer" value={text.answer} />
+          <UsersText label="Why it ended" value={text.reason} />
+        </section>
+      ) : null}
       {run.approval ? (
         <section className="box">
           <h2>Waiting for approval</h2>
           <p><strong>{run.approval.title}</strong> · tool <code>{run.approval.tool}</code></p>
           <p className="quiet">
             {chars('Arguments', run.approval.arguments_chars)}
-            {run.approval.evidence.length ? ` · ${run.approval.evidence.filter((e) => e.ok).length} of ${run.approval.evidence.length} checks passed` : ''}
           </p>
+          <p>{facts.length ? <><strong>{yes}</strong> {yes === 1 ? 'fact supports' : 'facts support'} it, <strong>{facts.length - yes}</strong> {facts.length - yes === 1 ? 'doesn’t' : 'don’t'}.</> : 'The node gave no facts about it.'}</p>
+          <UsersText label="Arguments" value={text?.approval?.arguments} />
+          {text?.approval?.evidence.map((e, i) => <UsersText key={i} label={`${e.ok ? 'Supports' : 'Does not support'}: ${e.check}`} value={e.detail} />)}
         </section>
       ) : null}
       <Facts items={[
@@ -107,7 +101,7 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         ['Request id', <code>{run.request_id}</code>],
       ]} />
       <h2>Step by step</h2>
-      {run.steps.length ? <ol className="steps">{run.steps.map((step) => <Step key={step.n} step={step} />)}</ol> : <p className="empty">No steps yet.</p>}
+      {run.steps.length ? <ol className="steps">{run.steps.map((step) => <Step key={step.n} step={step} words={text?.steps.find((s) => s.n === step.n)} />)}</ol> : <p className="empty">No steps yet.</p>}
     </>
   )
 }
@@ -116,6 +110,7 @@ export function RunPage() {
   const { node: nodeId = '', run: runId = '' } = useParams()
   const node = useNode(nodeId)
   const off = node.data?.state === 'switched_off'
+  useFreshNode(node.data, useRefresh(nodeId).check) // What the node can and allows decides the buttons
   const run = useRun(nodeId, runId, !!node.data && !off)
   const error = node.error ?? run.error
   return (
@@ -127,7 +122,7 @@ export function RunPage() {
       {error ? <ErrorBox error={error} onRetry={() => { void node.refetch(); if (node.data && !off) void run.refetch() }} /> : null}
       {node.data ? <NodeBanners node={node.data} /> : null}
       {!error && !off && (node.isPending || run.isPending) ? <><p role="status">Asking the node… it may be waking up</p><Skeleton rows={8} /></> : null}
-      {node.data && !off && run.data ? <Body node={node.data} run={run.data} /> : null}
+      {node.data && !off && run.data ? <Body key={`${nodeId}/${runId}`} node={node.data} run={run.data} /> : null}
     </>
   )
 }

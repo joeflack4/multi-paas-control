@@ -4,7 +4,7 @@ test('the overview answers a call from top to bottom', async ({ page }) => {
   await serve(page)
   await page.goto('/nodes/pine-dental-main')
   const headings = page.locator('main h2')
-  await expect(headings).toHaveText(['Does the client’s app reach it?', 'What changed?', 'Failures, last 24 hours', 'Wrong answers, not failures', 'Which run does the client mean?', 'Waiting for a person', 'Limits and cost', 'What can I do now?', 'What to tell them'])
+  await expect(headings).toHaveText(['Does the client’s app reach it?', 'What changed?', 'Failures, last 24 hours', 'What is unusual', 'Which run does the client mean?', 'Waiting for a person', 'Limits and cost', 'What can I do now?', 'What to tell them'])
   await expect(page.getByRole('region', { name: 'What changed?' })).toContainText('1.8.2 → 1.9.0')
   await expect(page.getByRole('table', { name: 'Failures by reason' })).toContainText('Model unreachable')
   await page.getByRole('table', { name: 'Failures by reason' }).getByRole('link', { name: 'Model unreachable' }).click()
@@ -15,7 +15,7 @@ test('the overview answers a call from top to bottom', async ({ page }) => {
 test('refusals that rose are said in words', async ({ page }) => {
   await serve(page)
   await page.goto('/nodes/northwind-repairs-main')
-  await expect(page.getByRole('region', { name: 'Wrong answers, not failures' })).toContainText('Refusals went from 2% to 31% since the tool change')
+  await expect(page.getByRole('region', { name: 'What is unusual' })).toContainText('Refusals went from 2% to 31% since the tool change')
 })
 
 test('find the fault: findings with a next step, and nothing found', async ({ page }) => {

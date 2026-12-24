@@ -13,10 +13,17 @@ type View =
   | { name: 'over'; title: string; words: string } // This preview can't be confirmed any more
   | { name: 'result'; title: string; result: Pick<ActionResult, 'state' | 'message'> }
 
+// The client switched something since the page asked
+const SWITCHED = ['switched_off', 'changes_off', 'decisions_off']
 const UNSURE = 'Nobody knows whether this happened. Check the node before trying again.'
 
-function reread() {
-  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview', 'setup', 'setups', 'site-keys']) void queryClient.invalidateQueries({ queryKey: [key] })
+function invalidate() {
+  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview', 'setup', 'setups', 'site-keys', 'agents', 'limits', 'home', 'client', 'call']) void queryClient.invalidateQueries({ queryKey: [key] })
+}
+/** Control's copy of a node's state is from before the change, such as its pauses, so a node that was asked is asked again. */
+function reread(action: AnyAction) {
+  invalidate()
+  if (/^(run|agent|tool|limit)\./.test(action.type) && 'node_id' in action) void api(`/nodes/${encodeURIComponent(String(action.node_id))}/refresh`, {}).then(invalidate, () => {})
 }
 
 /** The two steps, for every action: show what will happen, then confirm. */
@@ -37,6 +44,7 @@ export function ActionDialog({ action, onClose }: { action: AnyAction; onClose: 
     try {
       setView({ name: 'ready', preview: await api<ActionPreview>('/actions/preview', { action }) })
     } catch (error) {
+      if (error instanceof Failure && SWITCHED.includes(error.code)) reread(action)
       setView({ name: 'broken', error })
     }
   }
@@ -70,12 +78,12 @@ export function ActionDialog({ action, onClose }: { action: AnyAction; onClose: 
     try {
       const result = await api<ActionResult>(`/actions/${encodeURIComponent(preview.id)}/confirm`, { reason: why })
       setView({ name: 'result', title: preview.title, result })
-      reread()
+      reread(action)
     } catch (error) {
       const failure = error instanceof Failure ? error : null
       if (failure?.code === 'changed') {
         setChanged(true)
-        reread()
+        reread(action)
         await look()
       } else if (failure?.code === 'passkey_needed') {
         setPasskeyWhy(plainWords(error))
@@ -85,9 +93,10 @@ export function ActionDialog({ action, onClose }: { action: AnyAction; onClose: 
       } else if (!failure || failure.status === 0 || (failure.status >= 500 && failure.code !== 'unreachable') || failure.code === 'bad_answer') {
         // The request may have arrived.
         setView({ name: 'result', title: preview.title, result: { state: 'unsure', message: plainWords(error) } })
-        reread()
+        reread(action)
       } else {
         setView({ name: 'over', title: preview.title, words: `${plainWords(error)} Nothing was done.` })
+        if (SWITCHED.includes(failure.code)) reread(action)
       }
     } finally {
       setBusy(null)

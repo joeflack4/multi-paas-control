@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { settleActions } from '../../src/server/actions.ts'
 import { checkRecord } from '../../src/server/record.ts'
@@ -150,6 +151,40 @@ test('a pause says how many working runs stop, and what happens to their users',
   expect(await effects(pause('support'))).toMatch(/^1\+ working runs stop/)
   node.answers['GET /runs'] = { runs: [], next: null }
   expect(await effects(pause('support'))).toMatch(/^No run is working right now/)
+})
+
+test('a tool that asks says what it means for the client\'s people', async () => {
+  node.answers['GET /agents'] = { agents: [{ name: 'support', version: '1', paused: false, tools: [{ name: 'mail', title: 'Mail', changes: true, file_mode: 'on', mode: 'on' }] }] }
+  const { body } = await preview(owner, tool('mail', 'ask'))
+  expect(body.effects.join('. ')).toContain('Until somebody at the client approves it in their node\'s dashboard, the run waits and the user gets no answer')
+  node.answers['PUT /agents/support/tools/mail'] = refuse(403, 'paused_by_client')
+  expect((await confirm(owner, body.id)).body).toMatchObject({ state: 'refused', message: 'The client set this tool, so only the client can loosen it.' })
+})
+
+test('approving says what, and how many facts support it', async () => {
+  node.answers[`GET /runs/${RUN}`] = run({ status: 'waiting_for_approval', approval: { id: 'ap1', tool: 'refund', title: 'Refund an order', arguments_chars: 9, evidence: [{ ok: true }, { ok: false }, { ok: true }] } })
+  const { body } = await preview(owner, decide(true))
+  expect(body.effects).toContain('Facts that support it: 2. Facts that don\'t: 1')
+  expect(body.effects[0]).toBe('Refund an order (refund): support does it now, and then goes on')
+  expect(body.warnings).toContain('1 of 3 facts don\'t support this step')
+})
+
+test('a limit says what it means now', async () => {
+  const see = async (name: string, value: number, used: number | null, next: number) => {
+    node.answers['GET /limits'] = { limits: [{ name, value, file_value: value, ceiling: 1000, used }] }
+    const { body } = await preview(owner, { type: 'limit.set', node_id, limit: name, value: next })
+    return body.code ?? [...body.effects.slice(1), ...body.warnings].join('. ')
+  }
+  expect(await see('usd_per_day', 10, 10, 20)).toBe('The limit is reached now. New runs start again at once. The client can spend more')
+  expect(await see('usd_per_day', 10, 12, 11)).toContain('Still reached: $12 is used already')
+  expect(await see('usd_per_day', 10, 6, 5)).toContain('$6 is used already, so runs will be refused right away')
+  expect(await see('runs_per_minute', 30, 4, 2)).toContain('4 runs started in the last minute, so runs will be refused right away')
+  expect(await see('runs_per_minute', 30, 4, 2.5)).toBe('invalid')
+  const spent = (org_id: string, cost_usd: number) => run({ id: randomUUID().replaceAll('-', ''), org_id, cost_usd })
+  node.answers['GET /runs'] = { runs: [spent('a', 0.3), spent('a', 0.3), spent('b', 0.55), spent('c', 0.5), spent('d', 0.1)], next: null }
+  expect(await see('usd_per_day_per_company', 1, 0.6, 0.5)).toBe('3 companies are over this already today, so their new runs are refused until tomorrow (UTC). Some of the client\'s users are stopped right away')
+  expect(await see('usd_per_day_per_company', 0.5, 0.6, 0.58)).toContain('2 companies stopped by this limit can start runs again at once. 1 company is over this already today')
+  expect(node.seen.filter((x) => x.path.startsWith('/control/v1/runs?since=')).length).toBe(2)
 })
 
 test('preview says no when it can know', async () => {
