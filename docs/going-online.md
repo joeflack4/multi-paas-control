@@ -97,7 +97,7 @@ If Google refuses the deploy for lack of a right such as `run.operations.get`: t
 CONTROL_OWNER_DATABASE_URL="$OWNER" CONTROL_ORIGIN="$(var CONTROL_ORIGIN)" npm run control -- setup-link
 ```
 
-**8. Make a passkey (Joe).** Open the link, and make a passkey on that address. This is Joe's only step.
+**8. Make a passkey (Joe).** Open the link, and make a passkey on that address. This is Joe's only step. Simplest: `scripts/open-owner-link.sh` does step 7 and opens the link in your browser without showing it.
 
 **9. Tidy up (coordinator).** Sign-in works and the list shows seven nodes. `CONTROL_OWNER_DATABASE_URL="$OWNER" npm run control -- check-record` says that all lines are as written. Then `rm -r "$D"; unset OWNER`. The secrets stay in Secret Manager, and the owner's address in the Keychain.
 
