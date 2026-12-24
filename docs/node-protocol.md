@@ -12,7 +12,8 @@ Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signat
 4. **The client can switch it off at the node.** No request from Control can switch it on, and there is no address for it.
 5. Control can never make a tool looser than the agents file, or raise a limit above the ceiling set at the node.
 6. No message text in any answer or event, except from the one address that is for it.
-7. Unknown fields in an answer are ignored. Unknown fields in a request body are refused.
+7. Names, words and other short texts are one line: no control characters (also no line breaks) and no half characters. Dates are between 2000 and 2100. Otherwise Control takes the whole answer as one that makes no sense.
+8. Unknown fields in an answer are ignored. Unknown fields in a request body are refused.
 
 ## Keys
 
