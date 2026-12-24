@@ -1,6 +1,6 @@
 # How the public site hands over requests
 
-**Status: version 1.1, agreed with the site's session on 2026-12-24.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
+**Status: version 1.2, agreed with the site's session on 2026-12-24.** Control owns this contract. The site is open to everyone and Control can reach every client, so they're two services that share nothing but this.
 
 Schemas: [`src/shared/site-contract.ts`](../src/shared/site-contract.ts). Signature cases: [`contract/site-passes.json`](../contract/site-passes.json).
 
@@ -53,13 +53,15 @@ Answer: 201 (200 if it was sent before) with the state below.
 
 - `state`: `received`, `in_review`, `needs_customer`, `setting_up`, `ready`, `declined`, `cancelled`.
 - `message` is written for the customer. Joe's own notes never appear here.
-- `node_url` is there only when `ready`.
+- `node_url` is there only when `ready`, and always https.
 - An unknown id gives 404. There is no list.
 - Ask at most once a minute for each request.
 
 ## Changes of payment
 
-The site sends `POST /intake/v1/site/payment` (`use: request`) with `event_id`, `customer_id`, `payment` and `at` when a payment starts, fails or ends. Control shows it and alerts Joe. **It never switches a node off by itself.** An event older than the last one for that customer is kept, and doesn't change the shown state.
+The site sends `POST /intake/v1/site/payment` (`use: request`) with `event_id`, `customer_id`, `plan` (its id or `null`), `payment` and `at` when a payment starts, fails or ends, or the plan changes. Control shows it and alerts Joe. **It never switches a node off by itself.** An event older than the last one for that customer is kept, and doesn't change the shown state.
+
+Answer: 201 with `{"event_id", "taken": true}`. The same `event_id` again gives 200 with the same answer, and changes nothing. With other contents: 409 `different`. A `customer_id` that Control doesn't know: 404 `not_found`, so send that customer's request first, then this again.
 
 ## Errors
 
