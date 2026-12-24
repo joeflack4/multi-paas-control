@@ -366,7 +366,7 @@ describe('deleting, as the site asks', () => {
 
 test('outside development, its database must prove who it is, and without one nothing is taken in', async () => {
   const at = 'postgresql://control_intake:hunter2@db.example.com/control'
-  expect(() => onlineConfig({ CONTROL_INTAKE_DATABASE_URL: at })).toThrow('CONTROL_INTAKE_DATABASE_URL: must be an address with sslmode=verify-full')
-  expect(onlineConfig({ CONTROL_INTAKE_DATABASE_URL: `${at}?sslmode=verify-full` }).intakeDatabaseUrl).toContain('control_intake')
+  expect(() => onlineConfig({ CONTROL_PART: 'both', CONTROL_INTAKE_DATABASE_URL: at })).toThrow('CONTROL_INTAKE_DATABASE_URL: must be an address with sslmode=verify-full')
+  expect(onlineConfig({ CONTROL_PART: 'both', CONTROL_INTAKE_DATABASE_URL: `${at}?sslmode=verify-full` }).intakeDatabaseUrl).toContain('control_intake')
   expect(onlineConfig().intakeDatabaseUrl).toBeUndefined()
 })

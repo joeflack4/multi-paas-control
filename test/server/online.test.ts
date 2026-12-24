@@ -4,7 +4,7 @@ import { readConfig } from '../../src/server/config.ts'
 import { server } from './helpers.ts'
 
 const settings = {
-  CONTROL_ORIGIN: 'https://control.example.test', CONTROL_DATABASE_URL: 'postgresql://control_app@db.example.test/control?sslmode=verify-full',
+  CONTROL_PART: 'app', CONTROL_ORIGIN: 'https://control.example.test', CONTROL_DATABASE_URL: 'postgresql://control_app@db.example.test/control?sslmode=verify-full',
   CONTROL_KEY_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'), CONTROL_TRUSTED_PROXIES: '1',
 }
 

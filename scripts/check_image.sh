@@ -5,13 +5,15 @@
 set -euo pipefail
 IMAGE="${1:?Usage: check_image.sh IMAGE POSTGRES_CONTAINER}"
 PG="${2:?Usage: check_image.sh IMAGE POSTGRES_CONTAINER}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 NET="control-check-$$"
 APP="control-check-app-$$"
+INTAKE="control-check-intake-$$"
 TRY="control-check-try-$$"
 CERTS="$(mktemp -d)"
 
 cleanup() {
-  docker rm -f "$APP" "$TRY" >/dev/null 2>&1 || true
+  docker rm -f "$APP" "$INTAKE" "$TRY" >/dev/null 2>&1 || true
   docker network disconnect "$NET" "$PG" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$CERTS"
@@ -37,7 +39,6 @@ docker exec -u root "$PG" sh -c 'cd /var/lib/postgresql && chown postgres server
 
 sql() { docker exec -i "$PG" psql -U postgres -q -v ON_ERROR_STOP=1 "$@"; }
 OWNER_PASSWORD="$(openssl rand -hex 16)"
-APP_PASSWORD="$(openssl rand -hex 16)"
 sql <<SQL
 ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt';
 ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key';
@@ -51,61 +52,64 @@ SQL
 TLS="sslmode=verify-full&sslrootcert=/certs/ca.crt"
 ORIGIN="https://control.example.test"
 OWNER_URL="postgresql://control_owner:$OWNER_PASSWORD@db:5432/control?$TLS"
-APP_URL="postgresql://control_app:$APP_PASSWORD@db:5432/control?$TLS"
-INTAKE_URL="postgresql://control_intake:$APP_PASSWORD@db:5432/control?$TLS"
 KEY="$(openssl rand -base64 32)"
 run=(--network "$NET" -v "$CERTS/ca.crt:/certs/ca.crt:ro")
 
 # Its own step, with the owner's user. The app never gets that one
 docker run --rm "${run[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL" "$IMAGE" node dist/server/cli.js migrate
 ok "migrated with the owner's user"
-# The owner gives the app's two users their passwords
-docker exec -i -e PGPASSWORD="$OWNER_PASSWORD" "$PG" psql -h 127.0.0.1 -U control_owner -d control -q -v ON_ERROR_STOP=1 <<SQL
-ALTER ROLE control_app PASSWORD '$APP_PASSWORD';
-ALTER ROLE control_intake PASSWORD '$APP_PASSWORD';
-SQL
+# The owner gives the app's two users passwords, as online: by the command line, into files
+OUT="$CERTS/out"
+mkdir "$OUT"
+chmod 777 "$OUT"
+docker run --rm "${run[@]}" -v "$OUT:/out" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL" "$IMAGE" node dist/server/cli.js set-role-passwords db:5432 --app-out /out/app --intake-out /out/intake >/dev/null
+# The files are the container user's, with mode 600. Read them as that user
+read_out() { docker run --rm -v "$OUT:/out:ro" "$IMAGE" cat "/out/$1"; }
+[ "$(docker run --rm -v "$OUT:/out:ro" "$IMAGE" stat -c %a /out/app /out/intake | tr '\n' ' ')" = "600 600 " ] || fail "the files with the addresses can be read by others"
+# This check's own authority has to be named: a hosted database needs no such thing
+APP_URL="$(read_out app)&sslrootcert=/certs/ca.crt"
+INTAKE_URL="$(read_out intake)&sslrootcert=/certs/ca.crt"
+ok "set the two passwords, into files"
 LINK="$(docker run --rm "${run[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL" -e CONTROL_ORIGIN="$ORIGIN" "$IMAGE" node dist/server/cli.js setup-link)"
 case "$LINK" in "$ORIGIN/setup"*) ok "made the first owner's link" ;; *) fail "no link for the first owner" ;; esac
 
+# One image, two services, each with only its own settings
 settings=(
+  "CONTROL_PART=app"
   "CONTROL_ORIGIN=$ORIGIN"
   "CONTROL_DATABASE_URL=$APP_URL"
   "CONTROL_KEY_ENCRYPTION_KEY=$KEY"
   "CONTROL_TRUSTED_PROXIES=1"
 )
+intake_settings=(
+  "CONTROL_PART=intake"
+  "CONTROL_INTAKE_DATABASE_URL=$INTAKE_URL"
+  "CONTROL_TRUSTED_PROXIES=1"
+)
 env_args=()
 for s in "${settings[@]}"; do env_args+=(-e "$s"); done
+intake_args=()
+for s in "${intake_settings[@]}"; do intake_args+=(-e "$s"); done
 
-# With the setting that may be left out, too
-docker run -d --name "$APP" "${run[@]}" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$INTAKE_URL" -p 127.0.0.1::8080 --memory 512m "$IMAGE" >/dev/null
-URL="http://$(docker port "$APP" 8080/tcp | head -n 1)"
-for _ in $(seq 1 30); do curl -fsS "$URL/api/health" >/dev/null 2>&1 && break; sleep 1; done
-curl -fsS "$URL/api/health" | grep -q '"ok":true' || { docker logs "$APP"; fail "health doesn't answer"; }
-ok "health answers"
-
-for path in /api/health / /robots.txt /api/nothing /assets/nothing.js /api/nodes; do
-  headers="$(curl -sS -D - -o /dev/null "$URL$path" | tr -d '\r')"
-  for want in '^content-security-policy: default-src .none.' '^strict-transport-security: max-age=' '^x-content-type-options: nosniff' \
-    '^x-frame-options: DENY' '^referrer-policy: no-referrer' '^x-robots-tag: noindex'; do
-    grep -qi "$want" <<<"$headers" || fail "$path lacks the header $want"
-  done
-  if grep -qi '^x-powered-by:' <<<"$headers"; then fail "$path says x-powered-by"; fi
+start() { # container, its settings
+  local name="$1"
+  shift
+  docker run -d --name "$name" "${run[@]}" "$@" -p 127.0.0.1::8080 --memory 512m "$IMAGE" >/dev/null
+}
+start "$APP" "${env_args[@]}"
+start "$INTAKE" "${intake_args[@]}"
+# The same checks as on the live addresses: each answers only its own. FRONT stands for what Cloud Run's front end adds
+for part in "app $APP" "intake $INTAKE"; do
+  read -r what name <<<"$part"
+  url="http://$(docker port "$name" 8080/tcp | head -n 1)"
+  FRONT=198.51.100.7 "$HERE/check_live.sh" "$what" "$url" "$ORIGIN" || { docker logs "$name"; exit 1; }
+  [ "$(docker exec "$name" id -u)" != "0" ] || fail "$what runs as root"
+  docker exec "$name" sh -c '! test -e src && ! test -e node_modules/tsx && ! test -e node_modules/vite && ! test -e node_modules/typescript' || fail "sources or dev tools are in the image"
+  ok "$what: not root, no sources or dev tools"
+  docker stop -t 20 "$name" >/dev/null
+  [ "$(docker inspect -f '{{.State.ExitCode}}' "$name")" = "0" ] || fail "$what didn't stop cleanly"
+  ok "$what stops cleanly"
 done
-ok "security headers on every answer"
-[ "$(curl -fsS "$URL/robots.txt")" = $'User-agent: *\nDisallow: /' ] || fail "robots.txt doesn't disallow everything"
-page="$(curl -fsS "$URL/")"
-grep -q '<div id="root">' <<<"$page" || fail "the built page isn't served"
-ok "robots.txt and the page"
-
-grep -q '"code":"wrong_pass"' <<<"$(curl -sS -X POST "$URL/intake/v1/node-events")" || fail "the intake doesn't refuse a request without a pass"
-ok "the intake answers, and refuses a request without a pass"
-
-[ "$(docker exec "$APP" id -u)" != "0" ] || fail "runs as root"
-docker exec "$APP" sh -c '! test -e src && ! test -e node_modules/tsx && ! test -e node_modules/vite && ! test -e node_modules/typescript' || fail "sources or dev tools are in the image"
-ok "not root, no sources or dev tools"
-docker stop -t 20 "$APP" >/dev/null
-[ "$(docker inspect -f '{{.State.ExitCode}}' "$APP")" = "0" ] || fail "didn't stop cleanly"
-ok "stops cleanly"
 
 # It has to stop on its own, and say which setting is the reason
 refuses() {
@@ -125,7 +129,7 @@ refuses() {
   grep -q "$words" <<<"$logs" || { echo "$logs"; fail "didn't say $words $why"; }
   ok "refuses to start $why"
 }
-for left_out in CONTROL_ORIGIN CONTROL_DATABASE_URL CONTROL_KEY_ENCRYPTION_KEY CONTROL_TRUSTED_PROXIES; do
+for left_out in CONTROL_PART CONTROL_ORIGIN CONTROL_DATABASE_URL CONTROL_KEY_ENCRYPTION_KEY CONTROL_TRUSTED_PROXIES; do
   others=()
   for s in "${settings[@]}"; do [ "${s%%=*}" = "$left_out" ] || others+=(-e "$s"); done
   refuses "without $left_out" "$left_out" "${others[@]}"
@@ -137,5 +141,15 @@ refuses "with an http address" "CONTROL_ORIGIN" "${env_args[@]}" -e CONTROL_ORIG
 refuses "with the owner's user for the app" "can change the record" "${env_args[@]}" -e CONTROL_DATABASE_URL="$OWNER_URL"
 refuses "when it is given the owner's address too" "CONTROL_OWNER_DATABASE_URL" "${env_args[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL"
 refuses "with a database connection that isn't verified" "CONTROL_DATABASE_URL" "${env_args[@]}" -e CONTROL_DATABASE_URL="${APP_URL%%\?*}"
-refuses "with the app's user for the intake" "may do too much" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$APP_URL"
-refuses "with an intake connection that isn't verified" "CONTROL_INTAKE_DATABASE_URL" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="${INTAKE_URL%%\?*}"
+refuses "when the app is given the intake's database" "CONTROL_INTAKE_DATABASE_URL" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$INTAKE_URL"
+
+for left_out in CONTROL_INTAKE_DATABASE_URL CONTROL_TRUSTED_PROXIES; do
+  others=()
+  for s in "${intake_settings[@]}"; do [ "${s%%=*}" = "$left_out" ] || others+=(-e "$s"); done
+  refuses "as the intake without $left_out" "$left_out" "${others[@]}"
+done
+refuses "as the intake with the app's database" "CONTROL_DATABASE_URL" "${intake_args[@]}" -e CONTROL_DATABASE_URL="$APP_URL"
+refuses "as the intake with the encryption key" "CONTROL_KEY_ENCRYPTION_KEY" "${intake_args[@]}" -e CONTROL_KEY_ENCRYPTION_KEY="$KEY"
+refuses "as the intake with the owner's address" "CONTROL_OWNER_DATABASE_URL" "${intake_args[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL"
+refuses "as the intake with the app's user" "may do too much" "${intake_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$APP_URL"
+refuses "as the intake with a connection that isn't verified" "CONTROL_INTAKE_DATABASE_URL" "${intake_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="${INTAKE_URL%%\?*}"

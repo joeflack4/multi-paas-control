@@ -47,7 +47,7 @@ export const testConfig = (env: Record<string, string> = {}) => readConfig({
 
 /** As it must be set outside development. */
 export const onlineConfig = (env: Record<string, string> = {}) => testConfig({
-  CONTROL_DEV: '0', CONTROL_ORIGIN: 'https://control.example.com', CONTROL_DATABASE_URL: 'postgresql://control_app@db.example.com/control?sslmode=verify-full', CONTROL_TRUSTED_PROXIES: '1', ...env,
+  CONTROL_DEV: '0', CONTROL_PART: 'app', CONTROL_ORIGIN: 'https://control.example.com', CONTROL_DATABASE_URL: 'postgresql://control_app@db.example.com/control?sslmode=verify-full', CONTROL_TRUSTED_PROXIES: '1', ...env,
 })
 
 export async function listen(app: express.Express) {

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import express from 'express'
 import { z } from 'zod'
+import { sha256 } from '../shared/pass.ts'
 import { actionRoutes } from './actions.ts'
 import { callRoutes } from './call.ts'
 import { authRoutes } from './auth.ts'
@@ -27,7 +28,10 @@ const text = z.string().min(1).max(120)
 const id = z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 
 const baseRoutes = [
-  route('get', '/api/health', 'anyone', z.object({}), async ({ db }) => {
+  route('get', '/api/health', 'anyone', z.object({}), async ({ db, ip, res }) => {
+    // Which address the limits on tries count, for the check after a deploy (scripts/check_live.sh). Only as a hash, and
+    // it's the asker's own: if it were another, CONTROL_TRUSTED_PROXIES is wrong
+    res.set('X-Counted-As', sha256(ip))
     await db.query('SELECT 1')
     return { ok: true }
   }),

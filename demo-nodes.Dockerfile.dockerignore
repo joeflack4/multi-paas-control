@@ -1,0 +1,7 @@
+# For demo-nodes.Dockerfile. Only the made-up nodes and what they share get in
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src/shared
+!src/standin

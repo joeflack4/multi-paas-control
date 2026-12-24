@@ -77,6 +77,8 @@ const AppEnv = z.object({
   if (env.CONTROL_DEV) return
   if (protocol !== 'https:') wrong('must be https')
   online(env, refuse)
+  // Left out, one server could quietly be both parts. The intake never gets here without saying so
+  if (!env.CONTROL_PART) refuse('CONTROL_PART', 'must say which part this is: app, intake or both')
   if (env.CONTROL_OWNER_DATABASE_URL) refuse('CONTROL_OWNER_DATABASE_URL', 'must not be set for the app. Only the command line needs it')
   if (!verifiesTls(env.CONTROL_DATABASE_URL)) refuse('CONTROL_DATABASE_URL', TLS_WORDS)
   if (env.CONTROL_INTAKE_DATABASE_URL && !verifiesTls(env.CONTROL_INTAKE_DATABASE_URL)) refuse('CONTROL_INTAKE_DATABASE_URL', TLS_WORDS)
@@ -139,6 +141,13 @@ export function readConfig(env: Env = process.env): Config {
     dev: data.CONTROL_DEV, host: data.CONTROL_HOST, port: data.CONTROL_PORT, origin: data.CONTROL_ORIGIN, rpId: new URL(data.CONTROL_ORIGIN).hostname,
     databaseUrl: data.CONTROL_DATABASE_URL, intakeDatabaseUrl: data.CONTROL_INTAKE_DATABASE_URL, encryptionKey: data.CONTROL_KEY_ENCRYPTION_KEY, trustedProxies: data.CONTROL_TRUSTED_PROXIES ?? 0,
   }
+}
+
+/** For a command that needs only this setting, and not all the app's. */
+export function encryptionKey(env: Record<string, string | undefined> = process.env): Buffer {
+  const { data } = Key.safeParse(env.CONTROL_KEY_ENCRYPTION_KEY ?? '')
+  if (!data) throw new Error('CONTROL_KEY_ENCRYPTION_KEY is not set, or is not 32 bytes as base64 or hex')
+  return data
 }
 
 /** Only for the command line. The app never needs the owner's address. */
