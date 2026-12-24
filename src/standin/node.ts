@@ -1,6 +1,6 @@
 /** What a node answers, once the pass is right and the client allows it. */
 import { z } from 'zod'
-import { Bodies, LimitName, RunStatus, type Agents, type Check, type Limits, type Metrics, type Run, type RunLine, type RunText, type Status } from '../shared/node-protocol.ts'
+import { Bodies, LimitName, RunStatus, type Agents, type Changes, type Check, type Limits, type Metrics, type Run, type RunLine, type RunText, type Status } from '../shared/node-protocol.ts'
 import { DAY, HOUR, changed, makeRun, modelStep, newestFirst, step, toolStep, type ChangeLine, type Mode, type NodeData, type SimRun, type Tool } from './data.ts'
 import type { Claims } from './pass.ts'
 
@@ -8,7 +8,8 @@ export interface Answer { status: number; body: unknown }
 export const ok = (body: unknown): Answer => ({ status: 200, body })
 const STATUS = {
   wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, not_found: 404, unsupported: 404,
-  changed: 409, maybe_done: 409, looser: 422, above_ceiling: 422, invalid: 422, too_many: 429,
+  changed: 409, maybe_done: 409, wrong_state: 409, paused: 409, paused_by_client: 403,
+  looser: 422, above_ceiling: 422, invalid: 422, too_many: 429, node_fault: 503,
 } as const
 export const fail = (code: keyof typeof STATUS, error: string, more: object = {}): Answer => ({ status: STATUS[code], body: { error, code, ...more } })
 const notFound = () => fail('not_found', 'Not found')
@@ -23,8 +24,8 @@ const STRICTNESS: Record<Mode, number> = { on: 0, ask: 1, off: 2 }
 
 export interface Node {
   data: NodeData
-  /** First answers by action_id. */
-  actions: Map<string, Answer>
+  /** Changes that were made, by action_id, with the address and body they came with. */
+  actions: Map<string, { sent: string; answer: Answer }>
   /** Events for Control. Sending them comes later: it goes where `emit` is. */
   outbox: { id: string; at: string; type: string; data: Record<string, string> }[]
 }
@@ -35,8 +36,11 @@ export function emit(node: Node, type: string, at: number, data: Record<string, 
   if (node.outbox.length > 100) node.outbox.shift()
 }
 
-export function record(node: Node, at: number, kind: ChangeLine['kind'], by: string, what: string, more: Partial<ChangeLine> = {}) {
-  node.data.changes.unshift({ id: `chg_${node.data.random.hex(12)}`, at, kind, by, what, before: null, after: null, reason: null, ...more })
+type Who = Pick<ChangeLine, 'by' | 'via' | 'person'>
+const inControl = (claims: Claims) => ({ by: claims.name, via: 'control', person: claims.sub }) as const
+
+export function record(node: Node, at: number, kind: ChangeLine['kind'], who: Who, what: string, more: Partial<ChangeLine> = {}) {
+  node.data.changes.unshift({ id: `chg_${node.data.random.hex(12)}`, at, kind, ...who, what, before: null, after: null, reason: null, ...more })
 }
 
 const toolOf = (node: Node, run: SimRun, name: string): Tool | undefined => node.data.agents.find((a) => a.name === run.agent)?.tools.find((t) => t.name === name)
@@ -75,7 +79,7 @@ const line = (run: SimRun): RunLine => {
   const models = run.steps.filter((s) => s.kind === 'model')
   return {
     id: run.id, org_id: run.org_id, user_id: run.user_id, agent: run.agent, agent_version: run.agent_version, model: run.model,
-    status: run.status, reason_code: run.reason_code, outcome: run.outcome, confirmed: run.confirmed, waiting_for: run.approval?.tool ?? null,
+    status: run.status, reason_code: run.reason_code, outcome: run.outcome, confirmed: run.confirmed, stopping: run.next?.to === 'stopped', waiting_for: run.approval?.tool ?? null,
     model_calls: models.length, tokens_in: sum(models.map((s) => s.tokens_in)), tokens_out: sum(models.map((s) => s.tokens_out)), cost_usd: cost(run),
     created_at: iso(run.created), updated_at: iso(run.updated), ended_at: isoOrNull(run.ended),
   }
@@ -85,11 +89,11 @@ const chars = (value: unknown) => (value === null || value === undefined ? null 
 
 const paused = (node: Node, agent: string) => node.data.pauses.some((p) => p.agent === null || p.agent === agent)
 
-function retryState(node: Node, run: SimRun): { ok: boolean; why: string | null; code?: 'changed' | 'maybe_done' } {
+function retryState(node: Node, run: SimRun): { ok: boolean; why: string | null; code?: 'wrong_state' | 'maybe_done' | 'paused' } {
   if (!node.data.can.includes('retry')) return { ok: false, why: 'This version can’t retry' }
-  if (run.status !== 'failed' && run.status !== 'stopped') return { ok: false, why: 'Only a failed or stopped run can be retried', code: 'changed' }
+  if (run.status !== 'failed' && run.status !== 'stopped') return { ok: false, why: 'Only a failed or stopped run can be retried', code: 'wrong_state' }
   if (changed(node.data, run) !== 'no') return { ok: false, why: 'A change was made, or may have been made', code: 'maybe_done' }
-  if (paused(node, run.agent)) return { ok: false, why: 'The agent is paused', code: 'changed' }
+  if (paused(node, run.agent)) return { ok: false, why: 'The agent is paused', code: 'paused' }
   return { ok: true, why: null }
 }
 
@@ -102,7 +106,7 @@ const full = (node: Node, run: SimRun): Run => {
       evidence: run.approval.evidence.map((e) => ({ ok: e.ok })),
     },
     steps: run.steps.map((s, i) => ({
-      n: i + 1, at: iso(s.at), kind: s.kind, tool: s.tool, rule: s.rule, refused: s.refused, approved: s.approved, by: s.by, outcome: s.outcome,
+      n: i + 1, at: iso(s.at), kind: s.kind, tool: s.tool, rule: s.rule, refused: s.refused, approved: s.approved, by: s.by, via: s.via, outcome: s.outcome,
       tokens_in: s.tokens_in, tokens_out: s.tokens_out, cost_usd: s.cost_usd, ms: s.ms,
       arguments_chars: chars(s.arguments), result_chars: chars(s.result), text_chars: chars(s.text), error: s.error,
     })),
@@ -141,7 +145,7 @@ function status(node: Node, now: number): Status {
     ],
     connection: { mode: d.connection.mode, text: d.connection.text, since: isoOrNull(d.connection.since), by: d.connection.by },
     can: d.can,
-    pauses: d.pauses.map((p) => ({ ...p, since: iso(p.since) })),
+    pauses: d.pauses.map(({ person: _, ...p }) => ({ ...p, since: iso(p.since) })),
     counts: {
       running: d.runs.filter((run) => run.status === 'running').length, waiting: waiting.length,
       runs_24h: day.length, failed_24h: day.filter((run) => run.status === 'failed').length,
@@ -194,7 +198,7 @@ function metrics(node: Node, query: URLSearchParams): Answer {
     const percentile = (p: number) => (times.length ? times[Math.ceil(p * times.length) - 1]! : null)
     const count = (test: (run: SimRun) => boolean) => inside.filter(test).length
     return {
-      at: iso(from), done: count((r) => r.status === 'done' && r.outcome !== 'refused'), failed: count((r) => r.status === 'failed'),
+      at: iso(from), done: count((r) => r.status === 'done'), failed: count((r) => r.status === 'failed'),
       stopped: count((r) => r.status === 'stopped'), refused: count((r) => r.outcome === 'refused'), cost_usd: money(sum(inside.map(cost))),
       tokens_in: sum(models.map((s) => s.tokens_in)), tokens_out: sum(models.map((s) => s.tokens_out)),
       seconds_p50: percentile(0.5), seconds_p95: percentile(0.95), tool_calls: tools.length, tool_failures: tools.filter((s) => s.error).length,
@@ -203,13 +207,28 @@ function metrics(node: Node, query: URLSearchParams): Answer {
   return ok({ bucket: q.bucket, points })
 }
 
-export interface Request { params: string[]; query: URLSearchParams; body: unknown; claims: Claims; now: number }
+function changes(node: Node, query: URLSearchParams): Answer {
+  const { data: q } = z.strictObject({ cursor: z.string().max(300).optional() }).safeParse(Object.fromEntries(query))
+  if (!q) return invalid()
+  const all = node.data.changes
+  // The cursor names the last line seen, so new lines don't move the pages
+  const from = q.cursor === undefined ? 0 : all.findIndex((c) => c.id === q.cursor) + 1
+  if (q.cursor !== undefined && from === 0) return invalid()
+  const page = all.slice(from, from + 200)
+  return ok({
+    changes: page.map(({ person: _, ...c }) => ({ ...c, at: iso(c.at) })),
+    next: from + page.length < all.length ? page.at(-1)!.id : null,
+  } satisfies Changes)
+}
+
+/** `sent` is the address and body, to tell one request from another. */
+export interface Request { params: string[]; query: URLSearchParams; body: unknown; sent: string; claims: Claims; now: number }
 export interface Route { method: string; pattern: RegExp; use: 'read' | 'text' | 'change'; can?: string; run: (node: Node, request: Request) => Answer }
 
 const byId = (node: Node, id: string) => node.data.runs.find((run) => run.id === id)
 const read = (path: string, can: string | undefined, run: Route['run']): Route => ({ method: 'GET', pattern: new RegExp(`^/control/v1/${path}$`), use: 'read', can, run })
 
-/** A change: the body is checked, and an `action_id` seen before gets the first answer. */
+/** A change: the body is checked, and the same request again gets the first answer. */
 function change<T extends { action_id: string }>(method: string, path: string, can: string, schema: z.ZodType<T>,
   act: (node: Node, request: Request, body: T) => Answer | { result: Record<string, unknown> }): Route {
   return {
@@ -218,16 +237,17 @@ function change<T extends { action_id: string }>(method: string, path: string, c
       const { data: body } = schema.safeParse(request.body)
       if (!body) return invalid()
       const first = node.actions.get(body.action_id)
-      if (first) return first
+      if (first) return first.sent === request.sent ? first.answer : invalid()
       const outcome = act(node, request, body)
       const answer = 'result' in outcome ? ok({ ok: true, action_id: body.action_id, result: outcome.result }) : outcome
-      node.actions.set(body.action_id, answer)
+      if (answer.status === 200) node.actions.set(body.action_id, { sent: request.sent, answer })
       return answer
     },
   }
 }
 
-const changedState = (error = 'It is no longer as you saw it') => fail('changed', error)
+const changedState = () => fail('changed', 'It is no longer as you saw it')
+const wrongState = (error: string) => fail('wrong_state', error)
 
 export const ROUTES: Route[] = [
   read('status', undefined, (node, { now }) => ok(status(node, now))),
@@ -243,7 +263,7 @@ export const ROUTES: Route[] = [
     return run ? ok(full(node, run)) : notFound()
   }),
   read('metrics', 'metrics', (node, { query }) => metrics(node, query)),
-  read('changes', 'changes', (node) => ok({ changes: node.data.changes.slice(0, 200).map((c) => ({ ...c, at: iso(c.at) })) })),
+  read('changes', 'changes', (node, { query }) => changes(node, query)),
   read('check', 'check', (node) => ok({
     checks: [
       { name: 'database', ok: true, detail: 'Answers', ms: 4 },
@@ -259,7 +279,7 @@ export const ROUTES: Route[] = [
       if (!z.strictObject({}).safeParse(body).success) return invalid()
       const run = byId(node, params[0]!)
       if (!run) return notFound()
-      record(node, now, 'text', claims.name, `Read the text of run ${run.id}`, { reason: claims.reason! })
+      record(node, now, 'text', inControl(claims), `Read the text of run ${run.id}`, { reason: claims.reason! })
       return ok(text(run))
     },
   },
@@ -267,8 +287,8 @@ export const ROUTES: Route[] = [
   change('POST', 'runs/([^/]+)/stop', 'stop', Bodies.stop, (node, { params, claims, now }) => {
     const run = byId(node, params[0]!)
     if (!run) return notFound()
-    if (run.status !== 'running' && run.status !== 'waiting_for_approval') return changedState('The run has already ended')
-    record(node, now, 'run', claims.name, `Stopped run ${run.id}`, { before: run.status, after: 'stopped', reason: claims.reason! })
+    if (run.status !== 'running' && run.status !== 'waiting_for_approval') return wrongState('The run has already ended')
+    record(node, now, 'run', inControl(claims), `Stopped run ${run.id}`, { before: run.status, after: 'stopped', reason: claims.reason! })
     if (run.status === 'waiting_for_approval') end(node, run, now, 'stopped', 'stopped_by_person', 'A person stopped it')
     else {
       // Stopped after an approval: nobody knows whether the tool already ran
@@ -285,10 +305,10 @@ export const ROUTES: Route[] = [
   change('POST', 'runs/([^/]+)/decision', 'decide', Bodies.decide, (node, { params, claims, now }, body) => {
     const run = byId(node, params[0]!)
     if (!run) return notFound()
-    if (run.status !== 'waiting_for_approval' || run.approval?.id !== body.approval_id) return changedState('The run does not wait for this decision')
-    const by = `control:${claims.sub}`
-    run.steps.push(step(now, 'approval', { tool: run.approval.tool, rule: 'ask a person', approved: body.approve, by, outcome: body.approve ? 'approved' : 'refused' }))
-    record(node, now, 'run', claims.name, `${body.approve ? 'Approved' : 'Refused'} ${run.approval.tool} for run ${run.id}`, { reason: claims.reason! })
+    if (run.status !== 'waiting_for_approval') return wrongState('The run does not wait for a decision')
+    if (run.approval?.id !== body.approval_id) return changedState()
+    run.steps.push(step(now, 'approval', { tool: run.approval.tool, rule: 'ask a person', approved: body.approve, by: claims.name, via: 'control', outcome: body.approve ? 'approved' : 'refused' }))
+    record(node, now, 'run', inControl(claims), `${body.approve ? 'Approved' : 'Refused'} ${run.approval.tool} for run ${run.id}`, { reason: claims.reason! })
     Object.assign(run, { status: 'running', approval: null, updated: now, next: { at: now + 2000, to: body.approve ? 'approved' : 'refused' } })
     return { result: { status: 'running', approved: body.approve } }
   }),
@@ -303,26 +323,31 @@ export const ROUTES: Route[] = [
     Object.assign(run, { org_id: old.org_id, user_id: old.user_id, message: old.message, updated: now, steps: run.steps.slice(0, 1), next: { at: now + 3000, to: 'done' } })
     node.data.runs.unshift(run)
     node.data.runs.sort(newestFirst)
-    record(node, now, 'run', claims.name, `Retried run ${old.id} as ${run.id}`, { reason: claims.reason! })
+    record(node, now, 'run', inControl(claims), `Retried run ${old.id} as ${run.id}`, { reason: claims.reason! })
     return { result: { run: run.id } }
   }),
 
   change('POST', 'pause', 'pause', Bodies.pause, (node, { claims, now }, { agent }) => {
     if (agent !== null && !node.data.agents.some((a) => a.name === agent)) return notFound()
-    if (!node.data.pauses.some((p) => p.agent === agent)) {
-      node.data.pauses.push({ agent, since: now, by: claims.name, reason: claims.reason!.slice(0, 500) })
-      record(node, now, 'pause', claims.name, agent === null ? 'Paused all agents' : `Paused ${agent}`, { reason: claims.reason! })
+    if (!node.data.pauses.some((p) => p.agent === agent && p.via === 'control')) {
+      node.data.pauses.push({ agent, since: now, ...inControl(claims), reason: claims.reason! })
+      record(node, now, 'pause', inControl(claims), agent === null ? 'Paused all agents' : `Paused ${agent}`, { reason: claims.reason! })
     }
     return { result: { agent, paused: true } }
   }),
 
   change('POST', 'resume', 'pause', Bodies.pause, (node, { claims, now }, { agent }) => {
     if (agent !== null && !node.data.agents.some((a) => a.name === agent)) return notFound()
-    if (agent !== null && node.data.pauses.some((p) => p.agent === null)) return changedState('All agents are paused. Resume all of them')
-    const before = node.data.pauses.length
-    node.data.pauses = agent === null ? [] : node.data.pauses.filter((p) => p.agent !== agent)
-    if (node.data.pauses.length < before) record(node, now, 'resume', claims.name, agent === null ? 'Resumed all agents' : `Resumed ${agent}`, { reason: claims.reason! })
-    return { result: { agent, paused: false } }
+    const covering = node.data.pauses.filter((p) => agent === null || p.agent === null || p.agent === agent)
+    const mine = covering.filter((p) => p.via === 'control' && (agent === null || p.agent === agent))
+    if (mine.length === 0) {
+      if (covering.some((p) => p.via !== 'control')) return fail('paused_by_client', 'The client paused this, and only the client can resume it')
+      if (covering.length) return wrongState('All agents are paused. Resume all of them')
+      return { result: { agent, paused: false } }
+    }
+    node.data.pauses = node.data.pauses.filter((p) => !mine.includes(p))
+    record(node, now, 'resume', inControl(claims), agent === null ? 'Resumed all agents' : `Resumed ${agent}`, { reason: claims.reason! })
+    return { result: { agent, paused: agent === null ? node.data.pauses.length > 0 : paused(node, agent) } }
   }),
 
   change('PUT', 'agents/([^/]+)/tools/([^/]+)', 'tools', Bodies.tool, (node, { params, claims, now }, { mode, expected }) => {
@@ -331,7 +356,7 @@ export const ROUTES: Route[] = [
     if (t.mode !== expected) return changedState()
     const next = mode ?? t.file_mode
     if (STRICTNESS[next] < STRICTNESS[t.file_mode]) return fail('looser', 'A tool can’t be looser than the agents file says')
-    record(node, now, 'tool', claims.name, `Set ${params[0]}/${t.name}`, { before: t.mode, after: next, reason: claims.reason! })
+    record(node, now, 'tool', inControl(claims), `Set ${params[0]}/${t.name}`, { before: t.mode, after: next, reason: claims.reason! })
     t.mode = next
     return { result: { mode: next } }
   }),
@@ -344,7 +369,7 @@ export const ROUTES: Route[] = [
     const next = value ?? limit.file_value
     if ((name === 'model_calls_per_run' || name === 'runs_per_minute') && !Number.isInteger(next)) return invalid()
     if (next > limit.ceiling) return fail('above_ceiling', 'Above the ceiling set at the node')
-    record(node, now, 'limit', claims.name, `Set the limit ${name}`, { before: String(limit.value), after: String(next), reason: claims.reason! })
+    record(node, now, 'limit', inControl(claims), `Set the limit ${name}`, { before: String(limit.value), after: String(next), reason: claims.reason! })
     limit.value = next
     return { result: { value: next } }
   }),

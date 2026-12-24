@@ -89,7 +89,7 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
       if (!data) return bad
       const before = node.data.connection.mode
       node.data.connection = { mode: data.mode, text: data.text ?? node.data.connection.text, since: at, by: 'user_201' }
-      record(node, at, 'connection', 'user_201', 'Changed the connection', { before, after: data.mode })
+      record(node, at, 'connection', { by: 'user_201', via: 'client' }, 'Changed the connection', { before, after: data.mode })
       emit(node, 'connection_changed', at, { mode: data.mode })
     } else if (what === 'down') {
       const { data } = Helpers.down.safeParse(given)
@@ -115,7 +115,7 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
       }
       const run = node.data.runs.find((r) => r.id === data.run)
       if (!run) return notFound()
-      if (run.status !== 'running' && run.status !== 'waiting_for_approval') return fail('changed', 'The run has already ended')
+      if (run.status !== 'running' && run.status !== 'waiting_for_approval') return fail('wrong_state', 'The run has already ended')
       run.steps.push(step(at, 'other', { error: true, outcome: code }))
       end(node, run, at, 'failed', code, 'Made to fail by a test')
       return ok({ id: run.id })
@@ -165,20 +165,20 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
 
     const { connection, can } = node.data
     if (connection.mode === 'off') return send(res, fail('switched_off', 'The client has switched the connection off', { since: connection.since === null ? null : new Date(connection.since).toISOString() }))
-    if (!route) return send(res, notFound())
+    if (!route) return send(res, fail('unsupported', 'This node’s version does not have this'))
     if (route.can && !can.includes(route.can)) return send(res, fail('unsupported', 'This node’s version does not have this'))
     if (route.use === 'change' && connection.mode === 'read') return send(res, fail('changes_off', 'The client allows reading only'))
     if (route.use === 'text' && !connection.text) return send(res, fail('text_off', 'The client does not allow reading text'))
 
     advance(node, at)
     const body = raw.length ? parse(raw) : undefined
-    return send(res, route.run(node, { params, query: new URLSearchParams(mark < 0 ? '' : path.slice(mark)), body, claims, now: at }))
+    return send(res, route.run(node, { params, query: new URLSearchParams(mark < 0 ? '' : path.slice(mark)), body, sent: `${req.method} ${path}\n${raw.toString('base64')}`, claims, now: at }))
   })
   // A body that could not be read, or a fault here. Nothing of the request goes into the answer
   const broken: ErrorRequestHandler = (error: Error & { status?: number }, _req, res, _next) => {
     if (error.status && error.status < 500) return void send(res, fail('invalid', 'The request is not valid'))
     console.error(error.stack)
-    res.status(500).json({ error: 'The made-up node failed', code: 'other' })
+    send(res, fail('node_fault', 'The made-up node failed'))
   }
   app.use(broken)
 

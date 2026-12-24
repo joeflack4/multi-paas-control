@@ -126,7 +126,8 @@ describe('the made-up data', () => {
 
   test('a node without keys, an unknown node and unknown addresses are not there', async () => {
     refused(await s.get('nobody', 'status'), 404, 'not_found')
-    refused(await s.get('harbor-books-main', 'nothing'), 404, 'not_found')
+    refused(await s.get('harbor-books-main', 'nothing'), 404, 'unsupported')
+    refused(await s.post('harbor-books-main', 'nothing'), 404, 'unsupported')
     refused(await s.get('harbor-books-main', `runs/${newId()}`), 404, 'not_found')
     refused(await s.get('harbor-books-main', 'runs?limit=101'), 422, 'invalid')
   })
@@ -142,16 +143,28 @@ describe('changes', () => {
   const first = async (query: string) => match(Runs, await s.get(id, `runs?${query}`)).runs[0]!
   const newest = async () => match(Changes, await s.get(id, 'changes')).changes[0]!
 
-  test('stop: a running run ends a moment later, and the same action_id gets the first answer', async () => {
+  test('stop: a running run ends a moment later, and the same request again gets the first answer', async () => {
     const { id: target } = await first('status=running')
     const body = { action_id: newId() }
     const done = match(Done, await s.post(id, `runs/${target}/stop`, body))
-    expect(await newest()).toMatchObject({ kind: 'run', by: 'Test Person', reason: 'Testing this' })
-    expect((await run(target)).status).toBe('running')
+    expect(await newest()).toMatchObject({ kind: 'run', by: 'Test Person', via: 'control', reason: 'Testing this' })
+    expect(await run(target)).toMatchObject({ status: 'running', stopping: true })
     s.forward(2000)
-    expect((await run(target)).status).toBe('stopped')
+    expect(await run(target)).toMatchObject({ status: 'stopped', stopping: false })
     expect(match(Done, await s.post(id, `runs/${target}/stop`, body))).toEqual(done)
-    refused(await s.post(id, `runs/${target}/stop`, { action_id: newId() }), 409, 'changed')
+    refused(await s.post(id, `runs/${target}/stop`, { action_id: newId() }), 409, 'wrong_state')
+    refused(await s.post(id, 'pause', { action_id: body.action_id, agent: null }), 422, 'invalid')
+    refused(await s.post(id, `runs/${newId()}/stop`, body), 422, 'invalid')
+  })
+
+  test('an action_id is not used up by an error', async () => {
+    const action_id = newId()
+    const set = () => s.post(id, 'limits/usd_per_day', { action_id, value: 3, expected: 2 }, 'PUT')
+    match(Done, await s.post(id, 'limits/usd_per_day', { action_id: newId(), value: 4, expected: 2 }, 'PUT'))
+    refused(await set(), 409, 'changed')
+    match(Done, await s.post(id, 'limits/usd_per_day', { action_id: newId(), value: null, expected: 4 }, 'PUT'))
+    match(Done, await set())
+    match(Done, await s.post(id, 'limits/usd_per_day', { action_id: newId(), value: null, expected: 3 }, 'PUT'))
   })
 
   test('decision: the run goes on', async () => {
@@ -163,7 +176,7 @@ describe('changes', () => {
       s.forward(3000)
       const after = await run(target.id)
       expect(after).toMatchObject({ status: 'done', outcome: approve ? 'answered' : 'refused' })
-      expect(after.steps.find((step) => step.by === 'control:p1')).toMatchObject({ approved: approve })
+      expect(after.steps.find((step) => step.via === 'control')).toMatchObject({ approved: approve, by: 'Test Person' })
       expect(after.steps.some((step) => step.kind === 'tool' && step.tool === approval!.tool)).toBe(approve)
     }
   })
@@ -178,7 +191,11 @@ describe('changes', () => {
     const { id: unsure } = await s.helper(id, 'fail', { reason_code: 'tool_unsure' })
     expect((await run(unsure)).retry.ok).toBe(false)
     refused(await s.post(id, `runs/${unsure}/retry`, { action_id: newId() }), 409, 'maybe_done')
-    refused(await s.post(id, `runs/${next}/retry`, { action_id: newId() }), 409, 'changed')
+    refused(await s.post(id, `runs/${next}/retry`, { action_id: newId() }), 409, 'wrong_state')
+    const { id: again } = await s.helper(id, 'fail', { reason_code: 'model_error', agent: 'stock' })
+    refused(await s.post(id, `runs/${again}/retry`, { action_id: newId() }), 409, 'paused')
+    const { id: said } = await s.helper(id, 'fail', { reason_code: 'refused' })
+    expect(await run(said)).toMatchObject({ status: 'done', outcome: 'refused', reason_code: null })
   })
 
   test('stopping just after an approval leaves it unsure', async () => {
@@ -191,12 +208,35 @@ describe('changes', () => {
   })
 
   test('pause and resume', async () => {
-    match(Done, await s.post(id, 'pause', { action_id: newId(), agent: null }))
-    expect(match(Status, await s.get(id, 'status')).pauses).toHaveLength(1)
-    refused(await s.post(id, 'resume', { action_id: newId(), agent: 'support' }), 409, 'changed')
-    match(Done, await s.post(id, 'resume', { action_id: newId(), agent: null }))
+    const pauses = async (node = id) => match(Status, await s.get(node, 'status')).pauses.map((p) => [p.agent, p.via])
+    const send = (what: string, agent: string | null, node = id) => s.post(node, what, { action_id: newId(), agent })
+    expect(await pauses()).toEqual([['stock', 'control']])
+    match(Done, await send('pause', null))
+    refused(await send('resume', 'support'), 409, 'wrong_state')
+    match(Done, await send('resume', null))
     expect((await newest()).kind).toBe('resume')
-    refused(await s.post(id, 'pause', { action_id: newId(), agent: 'nobody' }), 404, 'not_found')
+    expect(await pauses()).toEqual([])
+    refused(await send('pause', 'nobody'), 404, 'not_found')
+
+    const tidy = 'tidy-homes-main'
+    refused(await send('resume', null, tidy), 403, 'paused_by_client')
+    refused(await send('resume', 'bookings', tidy), 403, 'paused_by_client')
+    // Control's own pause on top of the client's can be taken away again, and the client's stays
+    match(Done, await send('pause', null, tidy))
+    expect(match(Done, await send('resume', null, tidy)).result).toEqual({ agent: null, paused: true })
+    expect(await pauses(tidy)).toEqual([[null, 'client']])
+  })
+
+  test('changes come in pages', async () => {
+    for (let i = 0; i < 110; i++) for (const what of ['pause', 'resume']) await s.post(id, what, { action_id: newId(), agent: 'support' })
+    const first = match(Changes, await s.get(id, 'changes'))
+    expect(first.changes).toHaveLength(200)
+    await s.post(id, 'pause', { action_id: newId(), agent: 'support' })
+    const rest = match(Changes, await s.get(id, `changes?cursor=${first.next}`))
+    expect(rest.next).toBeNull()
+    expect(rest.changes.length).toBeGreaterThan(20)
+    expect(new Set([...first.changes, ...rest.changes].map((c) => c.id)).size).toBe(200 + rest.changes.length)
+    refused(await s.get(id, 'changes?cursor=nothing'), 422, 'invalid')
   })
 
   test('tools: never looser than the file, and expected is checked', async () => {
