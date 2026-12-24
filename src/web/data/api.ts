@@ -3,10 +3,12 @@ import type { ApiError } from '../../shared/api.ts'
 export class Failure extends Error {
   status: number
   code: string
-  constructor(status: number, code: string, message: string) {
+  fields: string[]
+  constructor(status: number, code: string, message: string, fields: string[] = []) {
     super(message)
     this.status = status
     this.code = code
+    this.fields = fields
   }
 }
 
@@ -32,7 +34,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
   const data: unknown = await res.json().catch(() => null)
   if (!res.ok) {
     const error = data as Partial<ApiError> | null
-    throw new Failure(res.status, error?.code ?? 'error', error?.error ?? 'Something went wrong in Control.')
+    throw new Failure(res.status, error?.code ?? 'error', error?.error ?? 'Something went wrong in Control.', error?.fields)
   }
   if (data === null) throw new Failure(res.status, 'bad_answer', 'Control gave an answer this page can’t read.')
   return data as T
