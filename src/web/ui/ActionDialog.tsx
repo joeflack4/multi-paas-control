@@ -26,7 +26,7 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
   const [busy, setBusy] = useState<null | 'passkey' | 'confirm'>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [changed, setChanged] = useState(false)
-  const [passkeyAsked, setPasskeyAsked] = useState(false)
+  const [passkeyWhy, setPasskeyWhy] = useState<string | null>(null) // Known only since the confirm
   const field = useRef<HTMLTextAreaElement>(null)
   const asked = useRef(false)
 
@@ -55,10 +55,10 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
       return
     }
     setProblem(null)
-    if (preview.passkey || passkeyAsked) {
+    if (preview.passkey || passkeyWhy) {
       setBusy('passkey')
       try {
-        await passkeyAgain()
+        await passkeyAgain({ action: preview.id })
       } catch (error) {
         setProblem(`${passkeyWords(error)} Nothing was done.`)
         setBusy(null)
@@ -77,8 +77,8 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
         reread()
         await look()
       } else if (failure?.code === 'passkey_needed') {
-        setPasskeyAsked(true)
-        setProblem('Your passkey is needed for this. Press the button again to use it.')
+        setPasskeyWhy(plainWords(error))
+        setProblem('Nothing was done yet. Press the button again to use your passkey.')
       } else if (failure?.code === 'expired') {
         setView({ name: 'over', title: preview.title, words: 'This offer expired after 5 minutes. Nothing was done.' })
       } else if (!failure || failure.status === 0 || (failure.status >= 500 && failure.code !== 'unreachable') || failure.code === 'bad_answer') {
@@ -93,6 +93,7 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
     }
   }
 
+  const why = passkeyWhy ?? (view.name === 'ready' && view.preview.passkey ? `${view.preview.passkey_why ?? 'This needs your passkey'}.` : null)
   const close = () => { if (!busy) onClose() }
   const title = view.name === 'ready' ? view.preview.title : view.name === 'over' || view.name === 'result' ? view.title : 'What will happen'
 
@@ -122,7 +123,7 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
             <span>Reason <span className="quiet">(3 to 300 characters, goes in the record)</span></span>
             <textarea ref={field} rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
           </label>
-          {view.preview.passkey || passkeyAsked ? <p className="quiet">This is a risky action: your passkey is asked first.</p> : null}
+          {why ? <Notice>{why}</Notice> : null}
           {problem ? <p className="problem" role="alert">{problem}</p> : null}
           <div className="buttons">
             <button type="button" onClick={close} disabled={!!busy}>Cancel</button>
