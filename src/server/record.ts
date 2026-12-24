@@ -8,12 +8,15 @@ export interface NewLine {
   kind: string; what: string; outcome: RecordLine['outcome']
   node?: { id: string; label: string; client_id: string }
   reason?: string; action_id?: string
+  client_id?: string // For a line about a client and no node
 }
-export async function addLine(db: Client, line: NewLine) {
-  await db.query(
-    `INSERT INTO record (person_id, person, kind, node_id, node_label, client_id, action_id, what, reason, outcome) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [line.person.id, line.person.name, line.kind, line.node?.id, line.node?.label, line.node?.client_id, line.action_id, line.what, line.reason, line.outcome],
+/** Returns the number of the line. */
+export async function addLine(db: Client, line: NewLine): Promise<number> {
+  const { rows: [row] } = await db.query<{ n: number }>(
+    `INSERT INTO record (person_id, person, kind, node_id, node_label, client_id, action_id, what, reason, outcome) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING n`,
+    [line.person.id, line.person.name, line.kind, line.node?.id, line.node?.label, line.node?.client_id ?? line.client_id, line.action_id, line.what, line.reason, line.outcome],
   )
+  return row!.n
 }
 
 export interface RecordFilter { node?: string; client?: string; person?: string; kind?: string; before?: number; limit: number }

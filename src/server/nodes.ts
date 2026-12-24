@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { NodeLine } from '../shared/api.ts'
 import { Agents, Changes, Check, Limits, Metrics, Run, RunStatus, Runs, RunText, Status } from '../shared/node-protocol.ts'
 import type { Client, Db } from './db.ts'
+import { noteOnCall } from './calls.ts'
 import { Refused, route } from './http.ts'
 import type { NodeAnswer, NodeClient, NodeProblem } from './node-client.ts'
 import { nodeState } from './node-state.ts'
@@ -11,10 +12,10 @@ import { takePasskeyUse } from './sessions.ts'
 import { reason } from './words.ts'
 
 export interface NodeRow {
-  id: string; client_id: string; client_name: string; label: string; environment: 'production' | 'test'; base_url: string; region: string | null; database: string
+  id: string; client_id: string; client_name: string; time_zone: string | null; label: string; environment: 'production' | 'test'; base_url: string; region: string | null; database: string
   status: unknown; seen_at: Date | null; tried_at: Date | null; problem: NodeProblem | null; switched_off_since: Date | null
 }
-const SELECT = `SELECT n.id, n.client_id, c.name AS client_name, n.label, n.environment, n.base_url, n.region, n.database,
+const SELECT = `SELECT n.id, n.client_id, c.name AS client_name, c.time_zone, n.label, n.environment, n.base_url, n.region, n.database,
   s.status, s.seen_at, s.tried_at, s.problem, s.switched_off_since
   FROM nodes n JOIN clients c ON c.id = n.client_id LEFT JOIN node_snapshots s ON s.node_id = n.id`
 
@@ -29,11 +30,16 @@ function toLine(row: NodeRow): NodeLine {
   const status = row.problem === 'switched_off' ? null : Status.safeParse(row.status).data ?? null
   const iso = (date: Date | null) => date?.toISOString() ?? null
   return {
-    id: row.id, client_id: row.client_id, client_name: row.client_name, label: row.label, environment: row.environment,
+    id: row.id, client_id: row.client_id, client_name: row.client_name, time_zone: row.time_zone, label: row.label, environment: row.environment,
     host: new URL(row.base_url).host, region: row.region, database: row.database,
     ...nodeState({ ...row, status }), status, seen_at: iso(row.seen_at), tried_at: iso(row.tried_at), switched_off_since: iso(row.switched_off_since),
-    time_zone: null, // Comes with the clients' details
   }
+}
+
+/** The list, from the database. Never wakes a node. */
+export async function listNodes(db: Client, client: string | null): Promise<NodeLine[]> {
+  const { rows } = await db.query<NodeRow>(`${SELECT} WHERE $1::text IS NULL OR n.client_id = $1 ORDER BY c.name, n.label, n.id`, [client])
+  return rows.map(toLine)
 }
 
 /**
@@ -120,10 +126,12 @@ const RANGES = { '24h': [24, 'hour'], '7d': [7 * 24, 'day'], '30d': [30 * 24, 'd
 export function nodeRoutes(ask: NodeClient) {
   const one = z.strictObject({ node: id })
   return [
-    route('get', '/api/nodes', viewer, z.strictObject({}), async ({ db }) => ({ nodes: (await db.query<NodeRow>(`${SELECT} ORDER BY c.name, n.label, n.id`)).rows.map(toLine) })),
+    route('get', '/api/nodes', viewer, z.strictObject({}), async ({ db, only }) => ({ nodes: await listNodes(db, only) })),
     route('get', '/api/nodes/:node', viewer, one, async ({ db }, input) => toLine(await getNode(db, input.node))),
     route('post', '/api/nodes/:node/refresh', viewer, one, async ({ db, person }, input) => {
-      await readStatus(db, ask, await getNode(db, input.node), person)
+      const node = await getNode(db, input.node)
+      await noteOnCall(db, person, node, 'Asked the node how it is')
+      await readStatus(db, ask, node, person)
       return toLine(await getNode(db, input.node))
     }),
 
@@ -141,7 +149,11 @@ export function nodeRoutes(ask: NodeClient) {
     route('get', '/api/nodes/:node/limits', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/limits', Limits)),
     route('get', '/api/nodes/:node/changes', viewer, z.strictObject({ node: id, cursor: z.string().min(1).max(300).optional() }), async ({ db, person }, { node, cursor }) =>
       read(db, ask, await getNode(db, node), person, `/changes${cursor ? `?${new URLSearchParams({ cursor })}` : ''}`, Changes)),
-    route('get', '/api/nodes/:node/check', viewer, one, async ({ db, person }, input) => read(db, ask, await getNode(db, input.node), person, '/check', Check)),
+    route('get', '/api/nodes/:node/check', viewer, one, async ({ db, person }, input) => {
+      const node = await getNode(db, input.node)
+      await noteOnCall(db, person, node, 'Asked the node to test itself')
+      return read(db, ask, node, person, '/check', Check)
+    }),
     route('get', '/api/nodes/:node/metrics', viewer, z.strictObject({ node: id, range: z.enum(['24h', '7d', '30d']).default('24h') }), async ({ db, person }, input) => {
       const [hours, bucket] = RANGES[input.range]
       const to = new Date()

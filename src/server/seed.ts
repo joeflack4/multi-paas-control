@@ -6,6 +6,7 @@ import { publicText } from '../shared/pass.ts'
 import { loadFiles, LOCAL, ownerUrl, readConfig } from './config.ts'
 import { connect, type Client } from './db.ts'
 import { makeNodeKey, signingKey } from './keys.ts'
+import { seedClients } from './seed-clients.ts'
 
 const STANDIN = 'http://127.0.0.1:4310'
 
@@ -37,6 +38,7 @@ export async function seed(owner: Client, encryptionKey: Buffer, standin = STAND
       keys[id] = { [kid]: public_key }
     }
   }
+  await seedClients(owner)
   return keys
 }
 
