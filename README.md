@@ -16,4 +16,12 @@ CONTROL_DEV=1 npm run control -- setup-link   # The link for the first owner. Op
 
 **The local database is for development only.** The Postgres that `npm run dev` starts asks nobody for a password, so every program on your computer can read and change it. Keep only made-up data in it. Outside development, Control starts only with a database that proves who it is (`sslmode=verify-full`), and without the owner's database address.
 
+**Requests from the public site** come in at `/intake/v1/`, on the server's own port: `http://localhost:4301` in development. `npm run demo:site-request` hands over a made-up one. For the real site on this computer:
+
+```sh
+CONTROL_DEV=1 npm run control -- add-site-key <kid> <public key>   # Both are printed by `npm run control:key` in the site's repo
+```
+
+Then start the site with `CONTROL_URL=http://localhost:4301`. The made-up nodes send their events there too (`STANDIN_EVENTS=0` turns that off).
+
 Checks: `npm test`, `npm run typecheck`, `npm run e2e` (pages with made-up answers) and `npm run e2e:real` (pages, server and made-up nodes together).

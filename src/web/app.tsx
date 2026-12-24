@@ -9,7 +9,11 @@ import { Overview } from './pages/node/Overview.tsx'
 import { Runs } from './pages/node/Runs.tsx'
 import { Nodes } from './pages/Nodes.tsx'
 import { NodeRecord, RecordPage } from './pages/Record.tsx'
+import { RequestPage } from './pages/Request.tsx'
+import { Requests } from './pages/Requests.tsx'
 import { RunPage } from './pages/Run.tsx'
+import { SetupPage } from './pages/Setup.tsx'
+import { Setups } from './pages/Setups.tsx'
 import { Setup, SignIn } from './pages/SignIn.tsx'
 import { ErrorBox, Skeleton } from './ui/basics.tsx'
 import { Frame } from './ui/Frame.tsx'
@@ -44,6 +48,10 @@ export function App() {
           <Route path="record" element={<NodeRecord />} />
         </Route>
         <Route path="/nodes/:node/runs/:run" element={<RunPage />} />
+        <Route path="/requests" element={<Requests />} />
+        <Route path="/requests/:request" element={<RequestPage />} />
+        <Route path="/setups" element={<Setups />} />
+        <Route path="/setups/:setup" element={<SetupPage />} />
         <Route path="/record" element={<RecordPage />} />
         <Route path="*" element={<><h1>No such page</h1><p><Link to="/">Go to the home page</Link></p></>} />
       </Route>

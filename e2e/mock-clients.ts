@@ -1,4 +1,5 @@
 // The clients, calls and call view part of the made-up server (mock-api.ts).
+import { REQUEST, request } from './intake-fixtures.ts'
 import type { Call, ClientDetail, ClientInfo, Contact, Note, Problem, RecordLine } from '../src/shared/api.ts'
 import type { World } from './fixtures.ts'
 import type { Reply } from './mock-api.ts'
@@ -40,7 +41,7 @@ export function mockClients(world: World) {
     nodes, running,
     /** Null: not one of these. */
     handle(key: string, body: any): Reply | null {
-      if (key === 'GET /home') return ok({ problems: open(), nodes: nodes().filter((n) => n.state !== 'healthy'), waiting: nodes().filter((n) => n.status?.counts.waiting), calls: calls.filter((c) => !view || c.client_id === view) })
+      if (key === 'GET /home') return ok({ requests: view ? null : [request(REQUEST)], problems: open(), nodes: nodes().filter((n) => n.state !== 'healthy'), waiting: nodes().filter((n) => n.status?.counts.waiting), calls: calls.filter((c) => !view || c.client_id === view) })
       if (key === 'GET /clients') {
         return ok({ clients: clients.filter((c) => !view || c.id === view).map((c) => ({ ...c, nodes: world.nodes.filter((n) => n.client_id === c.id), open_problems: open().filter((p) => p.client_id === c.id).length })) })
       }

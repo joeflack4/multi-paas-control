@@ -7,6 +7,7 @@ import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { Badge, StateBadge } from '../../ui/Badge.tsx'
 import { CallControls } from '../../ui/Calls.tsx'
 import { Cost } from '../../ui/Cost.tsx'
+import { Hint } from '../../ui/Hint.tsx'
 import { Time } from '../../ui/Time.tsx'
 import { ConnectionWords } from '../Nodes.tsx'
 import { NodeBanners } from './Banners.tsx'
@@ -44,6 +45,7 @@ function Top({ node }: { node: NodeLine }) {
           <button type="button" onClick={refresh.check} disabled={refresh.asking}>Check now</button>
         </span>
       </div>
+      <Hint node={node} />
       {/* Always here, so that asking moves nothing. */}
       <p className="asking" role="status">{refresh.asking ? 'Asking the node… it may be waking up' : ''}</p>
       {refresh.error ? <ErrorBox error={refresh.error} onRetry={refresh.check} title="Check failed." /> : null}

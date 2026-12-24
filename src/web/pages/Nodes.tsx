@@ -4,6 +4,7 @@ import { plainWords } from '../data/api.ts'
 import { useNodes, useRefresh, worstFirst } from '../data/nodes.ts'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { Badge, StateBadge } from '../ui/Badge.tsx'
+import { Hint } from '../ui/Hint.tsx'
 import { Cost } from '../ui/Cost.tsx'
 import { Time } from '../ui/Time.tsx'
 
@@ -28,6 +29,7 @@ function Row({ node }: { node: NodeLine }) {
       <td className="state" data-label="State">
         <StateBadge state={node.state} />
         {node.why ? <span className="sub">{node.why}</span> : null}
+        <Hint node={node} />
         {refresh.asking ? <span className="sub" role="status">Asking the node… it may be waking up</span> : null}
         {refresh.error ? <span className="sub problem" role="alert">{plainWords(refresh.error)}</span> : null}
       </td>

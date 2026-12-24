@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { ActionPreview, ActionRequest, ActionResult } from '../../shared/api.ts'
+import type { ActionPreview, ActionResult, AnyAction } from '../../shared/api.ts'
 import { api, Failure, plainWords } from '../data/api.ts'
 import { passkeyAgain, passkeyWords } from '../data/auth.ts'
 import { queryClient } from '../data/client.ts'
@@ -16,11 +16,12 @@ type View =
 const UNSURE = 'Nobody knows whether this happened. Check the node before trying again.'
 
 function reread() {
-  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview']) void queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview', 'setup', 'setups', 'site-keys']) void queryClient.invalidateQueries({ queryKey: [key] })
 }
 
 /** The two steps, for every action: show what will happen, then confirm. */
-export function ActionDialog({ action, onClose }: { action: ActionRequest; onClose: () => void }) {
+export function ActionDialog({ action, onClose }: { action: AnyAction; onClose: () => void }) {
+  const here = /^(node|event_key|site_key)\./.test(action.type) // Done in Control itself
   const [view, setView] = useState<View>({ name: 'loading' })
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState<null | 'passkey' | 'confirm'>(null)
@@ -99,7 +100,7 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
 
   return (
     <Dialog title={title} onClose={close}>
-      {view.name === 'loading' ? <><p role="status">Asking the node what would happen…</p><Skeleton rows={3} /></> : null}
+      {view.name === 'loading' ? <><p role="status">{here ? 'Looking' : 'Asking the node'} what would happen…</p><Skeleton rows={3} /></> : null}
 
       {view.name === 'broken' ? (
         <>
@@ -110,7 +111,7 @@ export function ActionDialog({ action, onClose }: { action: ActionRequest; onClo
 
       {view.name === 'ready' ? (
         <form onSubmit={(event) => void confirm(event, view.preview)} noValidate>
-          {changed ? <Notice tone="warn">The node changed since you looked. Read this again before you confirm.</Notice> : null}
+          {changed ? <Notice tone="warn">{here ? 'Something' : 'The node'} changed since you looked. Read this again before you confirm.</Notice> : null}
           <ul className="effects">{view.preview.effects.map((effect) => <li key={effect}>{effect}</li>)}</ul>
           {view.preview.before !== null || view.preview.after !== null ? (
             <dl className="change">

@@ -52,15 +52,17 @@ TLS="sslmode=verify-full&sslrootcert=/certs/ca.crt"
 ORIGIN="https://control.example.test"
 OWNER_URL="postgresql://control_owner:$OWNER_PASSWORD@db:5432/control?$TLS"
 APP_URL="postgresql://control_app:$APP_PASSWORD@db:5432/control?$TLS"
+INTAKE_URL="postgresql://control_intake:$APP_PASSWORD@db:5432/control?$TLS"
 KEY="$(openssl rand -base64 32)"
 run=(--network "$NET" -v "$CERTS/ca.crt:/certs/ca.crt:ro")
 
 # Its own step, with the owner's user. The app never gets that one
 docker run --rm "${run[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL" "$IMAGE" node dist/server/cli.js migrate
 ok "migrated with the owner's user"
-# The owner gives the app's user its password
+# The owner gives the app's two users their passwords
 docker exec -i -e PGPASSWORD="$OWNER_PASSWORD" "$PG" psql -h 127.0.0.1 -U control_owner -d control -q -v ON_ERROR_STOP=1 <<SQL
 ALTER ROLE control_app PASSWORD '$APP_PASSWORD';
+ALTER ROLE control_intake PASSWORD '$APP_PASSWORD';
 SQL
 LINK="$(docker run --rm "${run[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL" -e CONTROL_ORIGIN="$ORIGIN" "$IMAGE" node dist/server/cli.js setup-link)"
 case "$LINK" in "$ORIGIN/setup"*) ok "made the first owner's link" ;; *) fail "no link for the first owner" ;; esac
@@ -74,7 +76,8 @@ settings=(
 env_args=()
 for s in "${settings[@]}"; do env_args+=(-e "$s"); done
 
-docker run -d --name "$APP" "${run[@]}" "${env_args[@]}" -p 127.0.0.1::8080 --memory 512m "$IMAGE" >/dev/null
+# With the setting that may be left out, too
+docker run -d --name "$APP" "${run[@]}" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$INTAKE_URL" -p 127.0.0.1::8080 --memory 512m "$IMAGE" >/dev/null
 URL="http://$(docker port "$APP" 8080/tcp | head -n 1)"
 for _ in $(seq 1 30); do curl -fsS "$URL/api/health" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "$URL/api/health" | grep -q '"ok":true' || { docker logs "$APP"; fail "health doesn't answer"; }
@@ -93,6 +96,9 @@ ok "security headers on every answer"
 page="$(curl -fsS "$URL/")"
 grep -q '<div id="root">' <<<"$page" || fail "the built page isn't served"
 ok "robots.txt and the page"
+
+grep -q '"code":"wrong_pass"' <<<"$(curl -sS -X POST "$URL/intake/v1/node-events")" || fail "the intake doesn't refuse a request without a pass"
+ok "the intake answers, and refuses a request without a pass"
 
 [ "$(docker exec "$APP" id -u)" != "0" ] || fail "runs as root"
 docker exec "$APP" sh -c '! test -e src && ! test -e node_modules/tsx && ! test -e node_modules/vite && ! test -e node_modules/typescript' || fail "sources or dev tools are in the image"
@@ -131,3 +137,5 @@ refuses "with an http address" "CONTROL_ORIGIN" "${env_args[@]}" -e CONTROL_ORIG
 refuses "with the owner's user for the app" "can change the record" "${env_args[@]}" -e CONTROL_DATABASE_URL="$OWNER_URL"
 refuses "when it is given the owner's address too" "CONTROL_OWNER_DATABASE_URL" "${env_args[@]}" -e CONTROL_OWNER_DATABASE_URL="$OWNER_URL"
 refuses "with a database connection that isn't verified" "CONTROL_DATABASE_URL" "${env_args[@]}" -e CONTROL_DATABASE_URL="${APP_URL%%\?*}"
+refuses "with the app's user for the intake" "may do too much" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="$APP_URL"
+refuses "with an intake connection that isn't verified" "CONTROL_INTAKE_DATABASE_URL" "${env_args[@]}" -e CONTROL_INTAKE_DATABASE_URL="${INTAKE_URL%%\?*}"
