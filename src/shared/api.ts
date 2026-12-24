@@ -43,12 +43,13 @@ export interface NodeLine {
   status: Status | null // The last answer, also while it can't be reached. Null if never asked, or switched off by the client
   seen_at: string | null; tried_at: string | null // When it last answered, and when Control last tried
   switched_off_since: string | null
+  time_zone: string | null // The client's, such as "Europe/Berlin". Null if not known
 }
 // GET  /api/nodes                -> {nodes: NodeLine[]}         Never wakes a node
 // GET  /api/nodes/:node          -> NodeLine                    Never wakes a node
 // POST /api/nodes/:node/refresh  {} -> NodeLine                 Asks the node now. A node that can't be reached is an answer, not an error
 // These ask the node. 502 `unreachable`, 409 `switched_off`, 404 `not_found` or `unsupported`:
-// GET /api/nodes/:node/runs?status&agent&org&reason_code&since&until&limit&cursor -> {runs: RunLine[], next: string | null}
+// GET /api/nodes/:node/runs?status&agent&org&reason_code&user&request_id&since&until&limit&cursor -> {runs: RunLine[], next: string | null}
 // GET /api/nodes/:node/runs/:run -> Run
 // GET /api/nodes/:node/agents -> Agents        GET /api/nodes/:node/limits -> Limits
 // GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics
@@ -90,3 +91,37 @@ export interface RecordLine {
 export interface RecordCheck { ok: boolean; lines: number; broken_at: number | null }
 
 export type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status }
+
+// --- The call: overview, find the fault, summary for the client
+
+/**
+ * One thing that is unusual. Shares are 0 to 1, times seconds, cost dollars for each run. `since` null: this week against the week before.
+ * `unconfirmed` is there only if the node counts it.
+ */
+export interface Unusual { metric: 'refusals' | 'failures' | 'unconfirmed' | 'p50' | 'p95' | 'cost'; before: number; after: number; since: { at: string; kind: Change['kind'] } | null }
+/** A part of an answer that a node may not give, with the reason why not. */
+export type Part<T> = { ok: true; value: T } | { ok: false; why: z.infer<typeof Code> }
+export interface FailureGroup { reason_code: string; count: number; began_at: string; latest_at: string; latest_run: string }
+export interface TimelineLine {
+  at: string; from: 'node' | 'control'; by: string; via: Change['via']; what: string
+  before: string | null; after: string | null; reason: string | null; outcome: RecordLine['outcome'] | null
+}
+export interface WaitingRun { id: string; agent: string; tool: string | null; since: string }
+/** GET /api/nodes/:node/overview -> Overview. Asks the node. A part it can't give says why. */
+export interface Overview {
+  failures: Part<{ groups: FailureGroup[]; total: number; more: boolean }>
+  timeline: { lines: TimelineLine[]; node: Part<null> } // Control's own lines are there also when the node gives none
+  waiting: Part<WaitingRun[]>
+  limits: Part<Limits['limits']>
+  unusual: Part<Unusual[]>
+}
+export interface Finding {
+  id: string; severity: 'critical' | 'warning' | 'info'
+  title: string; means: string; next: string
+  at: string | null // Since when
+  to: string | null // Where to look, under the node's page, such as "runs?status=failed"
+}
+/** POST /api/nodes/:node/faults {} -> Faults. All checks at once, worst first. */
+export interface Faults { findings: Finding[]; checked_at: string; not_checked: string[] }
+/** POST /api/nodes/:node/summary {} -> Summary. Made from counts and codes only. Helpers and owners. Is in the record. */
+export interface Summary { text: string; made_at: string }
