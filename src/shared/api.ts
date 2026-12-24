@@ -117,7 +117,6 @@ export interface Overview {
   timeline: { lines: TimelineLine[]; node: Part<null> } // Control's own lines are there also when the node gives none
   waiting: Part<WaitingRun[]>
   limits: Part<Limits['limits']>
-  unusual: Part<Unusual[]>
 }
 export interface Finding {
   id: string; severity: 'critical' | 'warning' | 'info'
@@ -291,3 +290,20 @@ export interface SiteRequestFull { payments_next: number | null }
 export interface Home { requests_more: boolean; requests_skipped: number; deletions_more: boolean }
 // GET  /api/requests?client&state&before             -> SiteRequests, newest first, without the deleted ones
 // GET  /api/requests/:request/payments?skip          -> SitePayments, newest first       GET /api/clients/:client/payments?skip -> SitePayments
+
+// --- Wrong answers: what is unusual against the week before
+
+/** `refusals`, `unconfirmed`, `handovers`: for each 100 finished runs. `failures`: of 100 ended runs. `p50`, `p95`: seconds. `cost`: dollars for each run. */
+export type AnswerMetric = 'refusals' | 'unconfirmed' | 'handovers' | 'failures' | 'p50' | 'p95' | 'cost'
+export type AnswerWord = 'much_higher' | 'higher' | 'same' | 'lower' | 'much_lower' | 'too_few' | 'not_counted'
+export interface AnswerRow { metric: AnswerMetric; now: number | null; before: number | null; word: AnswerWord }
+/** `runs`: all that ended. `done`: those that finished. */
+export interface AnswerSpan { rows: AnswerRow[]; runs: { now: number; before: number }; done: { now: number; before: number } }
+/** The last change to the node's version, a tool or a limit. `too_old`: more than 7 days ago. `unknown`: the node gives no changes. */
+export type SinceChange =
+  | { state: 'compared'; at: string; kind: Change['kind']; what: string; span: AnswerSpan }
+  | { state: 'too_old'; at: string; kind: Change['kind']; what: string }
+  | { state: 'none' }
+  | { state: 'unknown'; why: z.infer<typeof Code> }
+export interface Answers { week: AnswerSpan; change: SinceChange }
+export interface Overview { answers: Part<Answers> }
