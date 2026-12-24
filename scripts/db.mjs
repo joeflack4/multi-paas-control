@@ -12,6 +12,9 @@ const bin = places.find((place) => spawnSync(`${place}initdb`, ['--version']).st
 
 export function start() {
   if (bin === undefined) throw new Error('Postgres was not found. Install Postgres.app, or set DATABASE_URL')
+  const url = `postgresql://postgres@127.0.0.1:${PORT}/postgres`
+  // Another worktree of this project may have started it already
+  if (spawnSync(`${bin}pg_isready`, ['-h', '127.0.0.1', '-p', String(PORT)]).status === 0) return url
   if (!existsSync(join(data, 'PG_VERSION'))) {
     mkdirSync(join(root, '.local'), { recursive: true })
     execFileSync(`${bin}initdb`, ['-D', data, '-U', 'postgres', '-A', 'trust', '-E', 'UTF8', '--locale=C'], { stdio: 'ignore' })
@@ -19,7 +22,7 @@ export function start() {
   if (spawnSync(`${bin}pg_ctl`, ['-D', data, 'status']).status !== 0) {
     execFileSync(`${bin}pg_ctl`, ['-D', data, '-w', '-l', join(root, '.local', 'pg.log'), '-o', `-p ${PORT} -h 127.0.0.1 -c unix_socket_directories=''`, 'start'], { stdio: 'ignore' })
   }
-  return `postgresql://postgres@127.0.0.1:${PORT}/postgres`
+  return url
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
