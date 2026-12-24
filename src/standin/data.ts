@@ -34,7 +34,9 @@ export interface NodeData {
   version: string; commit: string; model: string
   started: number; deployed: number
   can: string[]
-  connection: { mode: 'full' | 'read' | 'off'; text: boolean; since: number | null; by: string | null }
+  connection: { mode: 'full' | 'read' | 'off'; text: boolean; decisions: boolean; since: number | null; by: string | null }
+  /** Requests of the client's app that were refused in 24 hours. Null: this version doesn't count them. */
+  refused: { wrong_key: number; too_many: number; invalid: number } | null
   /** The model provider doesn't answer. */
   broken: boolean
   agents: Agent[]
@@ -234,7 +236,8 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     version: old ? '0.6.2' : '1.4.0', commit: random.hex(12), model: old ? 'small-1' : 'small-2',
     started: now - 9 * DAY, deployed: now - 9 * DAY,
     can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check', 'events'].includes(c)) : all,
-    connection: { mode: 'full', text: false, since: null, by: null },
+    connection: { mode: 'full', text: false, decisions: id === 'harbor-books-main' || id === 'demo-shop-test', since: null, by: null },
+    refused: old ? null : { wrong_key: 0, too_many: 0, invalid: 0 },
     broken: false,
     agents: profile.agents(),
     pauses: [],
@@ -255,7 +258,12 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   const codes = id === 'demo-shop-test' ? USUAL.filter((c) => c !== 'tool_failed') : USUAL
   // Since when Control has had the stock agent of the bookshop paused: it has no newer runs
   const stockPaused = id === 'harbor-books-main' ? 6 * HOUR : 0
-  const add = (ago: number, fate: Fate) => data.runs.push(makeRun(data, now - ago, fate, ago < stockPaused ? 'support' : undefined))
+  // At the repair firm, a tool was made stricter yesterday. Since then it says no far more often
+  const stricterAt = id === 'northwind-repairs-main' ? 26 * HOUR : 0
+  const add = (ago: number, fate: Fate) => {
+    const turned = ago < stricterAt && fate === 'done' && random.next() < 0.35 ? 'declined' : fate
+    data.runs.push(makeRun(data, now - ago, turned, ago < stockPaused ? 'support' : undefined))
+  }
   if (id === 'pine-dental-main') {
     data.broken = true
     data.version = '1.4.1'
@@ -280,12 +288,14 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     record(stockPaused, 'pause', pause.by, 'Paused stock', { via: pause.via, reason: pause.reason })
   }
   if (id === 'lakeside-legal-main') {
-    data.connection = { mode: 'off', text: false, since: now - 3 * DAY, by: 'user_310' }
+    data.connection = { mode: 'off', text: false, decisions: false, since: now - 3 * DAY, by: 'user_310' }
     record(3 * DAY, 'connection', 'user_310', 'Switched the connection off', { before: 'full', after: 'off' })
   }
   if (id === 'northwind-repairs-main') {
-    data.connection = { mode: 'read', text: false, since: now - 6 * DAY, by: 'user_220' }
+    data.connection = { mode: 'read', text: false, decisions: false, since: now - 6 * DAY, by: 'user_220' }
     record(6 * DAY, 'connection', 'user_220', 'Allowed reading only', { before: 'full', after: 'read' })
+    record(stricterAt, 'tool', 'user_220', 'Made send_message of dispatch ask a person', { before: 'on', after: 'ask' })
+    data.agents[0]!.tools.find((t) => t.name === 'send_message')!.mode = 'ask'
     const midnight = now - (now % DAY)
     for (let i = 0; i < 45; i++) add((now - midnight) * (i + 0.5) / 45, 'done')
     const spent = data.runs.filter((run) => run.created >= midnight).reduce((sum, run) => sum + run.steps.reduce((s, x) => s + (x.cost_usd ?? 0), 0), 0)
@@ -297,6 +307,8 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     record(pausedAt, 'pause', 'user_144', 'Paused all agents', { reason: 'Checking the price list first' })
   }
   if (id === 'demo-shop-test') data.connection.text = true
+  if (id === 'harbor-books-main') data.refused = { wrong_key: 0, too_many: 3, invalid: 0 }
+  if (id === 'demo-shop-test') data.refused = { wrong_key: 0, too_many: 0, invalid: 2 }
 
   data.runs.sort(newestFirst)
   data.changes.sort((a, b) => b.at - a.at)
