@@ -54,7 +54,7 @@ export function makeWorld(now = Date.now()): World {
     }),
     node('tidy-homes-main', 'Tidy Homes', {
       state: 'attention', why: 'All agents are paused', seen_at: at(300), tried_at: at(300),
-      status: status('tidy-homes-main', { pauses: [{ agent: null, since: at(410), by: 'a person at the client', reason: 'Closed for the holidays' }], counts: { runs_24h: 6 } }),
+      status: status('tidy-homes-main', { pauses: [{ agent: null, since: at(410), by: 'Jo Park', via: 'client', reason: 'Closed for the holidays' }], counts: { runs_24h: 6 } }),
     }),
     node('old-mill-main', 'Old Mill', {
       state: 'unreachable', why: 'No answer to the last try', host: 'A server of their own', region: null, seen_at: at(1500), tried_at: at(0.5),
@@ -67,14 +67,14 @@ export function makeWorld(now = Date.now()): World {
     const ended = extra.status === 'running' || extra.status === 'waiting_for_approval' ? null : at(minutes - 0.2)
     return {
       id: hex(key), org_id: 'org_12', user_id: 'user_204', agent: 'support', agent_version: '7', model: 'open-model-70b',
-      status: 'done', reason_code: null, outcome: 'answered', confirmed: true, waiting_for: null,
+      status: 'done', stopping: false, reason_code: null, outcome: 'answered', confirmed: true, waiting_for: null,
       model_calls: 2, tokens_in: 3120, tokens_out: 410, cost_usd: 0.0019, created_at: at(minutes), updated_at: ended ?? at(minutes), ended_at: ended,
       request_id: `req_${hex(key).slice(0, 10)}`, message_chars: 212, answer_chars: 384, tools: {}, approval: null,
       retry: { ok: false, why: 'Only a failed or stopped run can be retried.' },
       steps: [
-        { n: 1, at: at(minutes), kind: 'scope', tool: null, rule: 'Only orders of this company', refused: false, approved: null, by: null, outcome: 'allowed', tokens_in: null, tokens_out: null, cost_usd: null, ms: 4, arguments_chars: null, result_chars: null, text_chars: null, error: null },
-        { n: 2, at: at(minutes), kind: 'model', tool: null, rule: null, refused: null, approved: null, by: null, outcome: 'asked_for_tool', tokens_in: 1480, tokens_out: 96, cost_usd: 0.0008, ms: 1420, arguments_chars: null, result_chars: null, text_chars: null, error: null },
-        { n: 3, at: at(minutes), kind: 'tool', tool: 'find_order', rule: 'Allowed: reads only', refused: false, approved: null, by: null, outcome: 'found', tokens_in: null, tokens_out: null, cost_usd: null, ms: 88, arguments_chars: 41, result_chars: 612, text_chars: null, error: false },
+        { n: 1, at: at(minutes), kind: 'scope', tool: null, rule: 'Only orders of this company', refused: false, approved: null, by: null, via: null, outcome: 'allowed', tokens_in: null, tokens_out: null, cost_usd: null, ms: 4, arguments_chars: null, result_chars: null, text_chars: null, error: null },
+        { n: 2, at: at(minutes), kind: 'model', tool: null, rule: null, refused: null, approved: null, by: null, via: null, outcome: 'asked_for_tool', tokens_in: 1480, tokens_out: 96, cost_usd: 0.0008, ms: 1420, arguments_chars: null, result_chars: null, text_chars: null, error: null },
+        { n: 3, at: at(minutes), kind: 'tool', tool: 'find_order', rule: 'Allowed: reads only', refused: false, approved: null, by: null, via: null, outcome: 'found', tokens_in: null, tokens_out: null, cost_usd: null, ms: 88, arguments_chars: 41, result_chars: 612, text_chars: null, error: false },
       ],
       ...extra,
     }
@@ -86,14 +86,14 @@ export function makeWorld(now = Date.now()): World {
     approval: { id: 'appr_1', tool: 'refund_order', title: 'Refund an order', arguments_chars: 96, evidence: [{ ok: true }, { ok: true }] },
   })
   waiting.steps = [...waiting.steps, {
-    n: 4, at: at(34), kind: 'approval', tool: 'refund_order', rule: 'Changes need a person', refused: false, approved: null, by: null, outcome: 'waiting',
+    n: 4, at: at(34), kind: 'approval', tool: 'refund_order', rule: 'Changes need a person', refused: false, approved: null, by: null, via: null, outcome: 'waiting',
     tokens_in: null, tokens_out: null, cost_usd: null, ms: null, arguments_chars: 96, result_chars: null, text_chars: null, error: null,
   }]
 
   const refused = run('harbor-refused', 95, { org_id: 'org_7', status: 'failed', reason_code: 'tool_failed', outcome: null, confirmed: false, answer_chars: null })
   refused.steps = [...refused.steps,
-    { ...refused.steps[2]!, n: 4, kind: 'approval', tool: 'refund_order', rule: 'Changes need a person', approved: true, by: 'Alex Moreno', outcome: 'approved', result_chars: null },
-    { ...refused.steps[2]!, n: 5, tool: 'refund_order', rule: 'Refunds only up to the order total', refused: true, by: 'rule', outcome: 'refused', result_chars: null, error: true },
+    { ...refused.steps[2]!, n: 4, kind: 'approval', tool: 'refund_order', rule: 'Changes need a person', approved: true, by: 'Alex Moreno', via: 'client', outcome: 'approved', result_chars: null },
+    { ...refused.steps[2]!, n: 5, tool: 'refund_order', rule: 'Refunds only up to the order total', refused: true, by: 'rule', via: 'node', outcome: 'refused', result_chars: null, error: true },
   ]
 
   const failed = (node: string, i: number) => run(`${node}-failed-${i}`, 8 + i * 9, {

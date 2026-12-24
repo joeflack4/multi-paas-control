@@ -22,8 +22,8 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
 
   const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo })
   const short = (run: RunLine & { steps?: unknown }): RunLine => {
-    const { id, org_id, user_id, agent, agent_version, model, status, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at } = run
-    return { id, org_id, user_id, agent, agent_version, model, status, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at }
+    const { id, org_id, user_id, agent, agent_version, model, status, stopping, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at } = run
+    return { id, org_id, user_id, agent, agent_version, model, status, stopping, reason_code, outcome, confirmed, waiting_for, model_calls, tokens_in, tokens_out, cost_usd, created_at, updated_at, ended_at }
   }
 
   function handle(method: string, url: URL, body: any): Reply {

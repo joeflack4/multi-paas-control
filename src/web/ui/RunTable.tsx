@@ -12,7 +12,7 @@ export function RunTable({ node, runs, label }: { node: string; runs: RunLine[];
         {runs.map((run) => (
           <tr key={run.id}>
             <td className="title"><Link to={`/nodes/${node}/runs/${run.id}`}><code>{run.id.slice(0, 8)}</code></Link></td>
-            <td data-label="Status"><RunBadge status={run.status} /></td>
+            <td data-label="Status"><RunBadge status={run.status} stopping={run.stopping} /></td>
             <td data-label="Agent">{run.agent}</td>
             <td data-label="Company">{run.org_id}</td>
             <td data-label="Why" className="why">{run.reason_code ? reason(run.reason_code) : run.waiting_for ? <>Approve <code>{run.waiting_for}</code></> : '—'}</td>
