@@ -227,6 +227,23 @@ describe('changes', () => {
     expect(await pauses(tidy)).toEqual([[null, 'client']])
   })
 
+  test('a pause stops working runs, ends new ones at once, and holds waiting ones', async () => {
+    await s.helper(id, 'reset')
+    const working = await first('status=running')
+    const waiting = await first('status=waiting_for_approval')
+    const { approval } = await run(waiting.id)
+    match(Done, await s.post(id, 'pause', { action_id: newId(), agent: null }))
+    expect(await run(working.id)).toMatchObject({ status: 'running', stopping: true })
+    s.forward(2000)
+    expect(await run(working.id)).toMatchObject({ status: 'stopped', reason_code: 'paused', stopping: false })
+    expect((await run(waiting.id)).status).toBe('waiting_for_approval')
+    refused(await s.post(id, `runs/${waiting.id}/decision`, { action_id: newId(), approval_id: approval!.id, approve: true }), 409, 'paused')
+    const { id: fresh } = await s.helper(id, 'fail', { reason_code: 'model_error' })
+    expect(await run(fresh)).toMatchObject({ status: 'stopped', reason_code: 'paused', cost_usd: 0 })
+    refused(await s.post(id, `runs/${fresh}/retry`, { action_id: newId() }), 409, 'paused')
+    match(Done, await s.post(id, 'resume', { action_id: newId(), agent: null }))
+  })
+
   test('changes come in pages', async () => {
     for (let i = 0; i < 110; i++) for (const what of ['pause', 'resume']) await s.post(id, what, { action_id: newId(), agent: 'support' })
     const first = match(Changes, await s.get(id, 'changes'))
@@ -288,6 +305,7 @@ test('without text: no other answer has any of it', async () => {
     await keep(s.post(id, `runs/${failed.id}/retry`, { action_id: newId() }))
     await keep(s.post(id, `runs/${unsure!.id}/retry`, { action_id: newId() }))
     await keep(s.post(id, `runs/${unsure!.id}/stop`, { action_id: newId() }))
+    s.forward(5000) // The approved run ends before the pause would stop it
     await keep(s.post(id, 'pause', { action_id: newId(), agent: null }))
     await keep(s.post(id, 'resume', { action_id: newId(), agent: null }))
     await keep(s.post(id, 'agents/support/tools/refund_order', { action_id: newId(), mode: 'off', expected: 'ask' }, 'PUT'))

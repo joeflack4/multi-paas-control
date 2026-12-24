@@ -4,9 +4,10 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import express, { type ErrorRequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import { ConnectionMode, ReasonCode } from '../shared/node-protocol.ts'
+import { ConnectionMode, EventType, NodeEvents, ReasonCode } from '../shared/node-protocol.ts'
 import { NODE_IDS, makeNode, makeRun, newestFirst, step } from './data.ts'
-import { ROUTES, advance, emit, end, fail, newNode, ok, record, type Answer, type Node } from './node.ts'
+import { eventKeys, publicKeys, sender, type Sending } from './events.ts'
+import { ROUTES, advance, emit, end, fail, newNode, ok, record, watchLimits, type Answer, type Node } from './node.ts'
 import { checkPass } from './pass.ts'
 
 /** `{"<node id>": {"<kid>": "<public key, base64url>"}}` */
@@ -23,6 +24,10 @@ export interface StandinOptions {
   wakeMs?: number
   /** Added to every made-up text, so that a test can look for it. */
   textMark?: string
+  /** Send events to Control. Off if left out. */
+  events?: Sending
+  /** Where the keys for events are kept. Without it they are new each time. */
+  eventKeyDir?: string
 }
 
 const SLEEPER = 'tidy-homes-main'
@@ -54,11 +59,18 @@ const Helpers = {
   slow: z.strictObject({ ms: z.number().int().min(0).max(120_000) }),
   reset: z.strictObject({}),
   fail: z.strictObject({ reason_code: ReasonCode.optional(), agent: z.string().optional(), run: z.string().optional() }),
+  event: z.strictObject({ type: EventType, data: NodeEvents.shape.events.element.shape.data.default({}) }),
 }
 
-export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, textMark }: StandinOptions) {
+export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, textMark, events, eventKeyDir }: StandinOptions) {
   const allKeys = typeof keys === 'string' ? keyFile(keys) : typeof keys === 'function' ? keys : () => keys
-  const fresh = (id: string): Running => ({ node: newNode(makeNode(id, now(), textMark)), down: null, slow: 0, lastAnswer: -Infinity, awake: null })
+  const signing = eventKeys(NODE_IDS, eventKeyDir)
+  const closed = new AbortController()
+  const senders = new Map(events ? NODE_IDS.map((id) => [id, sender(id, signing.get(id)!, events, now, closed.signal)]) : [])
+  const fresh = (id: string): Running => {
+    const at = now()
+    return { node: newNode(makeNode(id, at, textMark), at, senders.get(id)?.push), down: null, slow: 0, lastAnswer: -Infinity, awake: null }
+  }
   const nodes = new Map(NODE_IDS.map((id) => [id, fresh(id)]))
   const used = new Map<string, number>() // jti of each node, and when its pass ends
 
@@ -90,7 +102,12 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
       const before = node.data.connection.mode
       node.data.connection = { mode: data.mode, text: data.text ?? node.data.connection.text, since: at, by: 'user_201' }
       record(node, at, 'connection', { by: 'user_201', via: 'client' }, 'Changed the connection', { before, after: data.mode })
-      emit(node, 'connection_changed', at, { mode: data.mode })
+      if (data.mode !== 'off') emit(node, 'connection_changed', at, { mode: data.mode })
+      else if (before !== 'off') {
+        // One last word, and nothing after it
+        senders.get(id!)?.drop()
+        emit(node, 'connection_changed', at, { mode: data.mode }, true)
+      }
     } else if (what === 'down') {
       const { data } = Helpers.down.safeParse(given)
       if (!data) return bad
@@ -101,16 +118,26 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
       running.slow = data.ms
     } else if (what === 'reset') {
       if (!Helpers.reset.safeParse(given).success) return bad
+      senders.get(id!)?.drop()
       nodes.set(id!, fresh(id!))
+    } else if (what === 'event') {
+      const { data } = Helpers.event.safeParse(given)
+      if (!data) return bad
+      // `sent` is false if the client switched the connection off, or sending is off
+      return ok({ sent: emit(node, data.type, at, data.data) && node.send !== undefined })
     } else {
       const { data } = Helpers.fail.safeParse(given)
       if (!data) return bad
       const code = data.reason_code ?? 'other'
       if (data.run === undefined) {
-        const run = makeRun(node.data, at - 30_000, code, data.agent)
+        // A paused agent's new run ends at once, whatever was asked for
+        const held = (name: string) => node.data.pauses.some((p) => p.agent === null || p.agent === name)
+        const agent = data.agent ?? (node.data.agents.find((a) => !held(a.name)) ?? node.data.agents[0]!).name
+        const run = makeRun(node.data, at - 30_000, held(agent) ? 'paused' : code, agent)
         node.data.runs.push(run)
         node.data.runs.sort(newestFirst)
         if (run.status === 'failed') emit(node, 'run_failed', at, { run: run.id, agent: run.agent, reason_code: code })
+        watchLimits(node, at)
         return ok({ id: run.id })
       }
       const run = node.data.runs.find((r) => r.id === data.run)
@@ -172,7 +199,9 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
 
     advance(node, at)
     const body = raw.length ? parse(raw) : undefined
-    return send(res, route.run(node, { params, query: new URLSearchParams(mark < 0 ? '' : path.slice(mark)), body, sent: `${req.method} ${path}\n${raw.toString('base64')}`, claims, now: at }))
+    const answer = route.run(node, { params, query: new URLSearchParams(mark < 0 ? '' : path.slice(mark)), body, sent: `${req.method} ${path}\n${raw.toString('base64')}`, claims, now: at })
+    watchLimits(node, at)
+    return send(res, answer)
   })
   // A body that could not be read, or a fault here. Nothing of the request goes into the answer
   const broken: ErrorRequestHandler = (error: Error & { status?: number }, _req, res, _next) => {
@@ -188,9 +217,19 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
     server.listen(port, '127.0.0.1', resolve)
   })
   const address = server.address() as { port: number }
+  // A node is awake when something happens on it, so runs end and are reported without being asked
+  const clock = events && setInterval(() => { for (const { node } of nodes.values()) advance(node, now()) }, 500)
+  clock?.unref()
   return {
     port: address.port,
     url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections() }),
+    /** The public halves of the nodes' own keys, by node and kid. */
+    eventKeys: publicKeys(signing),
+    close: () => new Promise<void>((resolve) => {
+      clearInterval(clock)
+      closed.abort()
+      server.close(() => resolve())
+      server.closeAllConnections()
+    }),
   }
 }

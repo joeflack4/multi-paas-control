@@ -1,7 +1,9 @@
 /** What a node answers, once the pass is right and the client allows it. */
+import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { Bodies, LimitName, RunStatus, type Agents, type Changes, type Check, type Limits, type Metrics, type Run, type RunLine, type RunText, type Status } from '../shared/node-protocol.ts'
 import { DAY, HOUR, changed, makeRun, modelStep, newestFirst, step, toolStep, type ChangeLine, type Mode, type NodeData, type SimRun, type Tool } from './data.ts'
+import type { Event } from './events.ts'
 import type { Claims } from './pass.ts'
 
 export interface Answer { status: number; body: unknown }
@@ -26,21 +28,49 @@ export interface Node {
   data: NodeData
   /** Changes that were made, by action_id, with the address and body they came with. */
   actions: Map<string, { sent: string; answer: Answer }>
-  /** Events for Control. Sending them comes later: it goes where `emit` is. */
-  outbox: { id: string; at: string; type: string; data: Record<string, string> }[]
+  /** Sends an event to Control, if sending is on. */
+  send?: (event: Event) => void
+  /** How near today's cost was to the limit when last looked: 0, 1 (80 %) or 2 (reached). */
+  level: number
 }
-export const newNode = (data: NodeData): Node => ({ data, actions: new Map(), outbox: [] })
+export function newNode(data: NodeData, now: number, send?: Node['send']): Node {
+  const node: Node = { data, actions: new Map(), send, level: 0 }
+  node.level = level(node, now)
+  return node
+}
 
-export function emit(node: Node, type: string, at: number, data: Record<string, string>) {
-  node.outbox.push({ id: node.data.random.hex(), at: iso(at), type, data })
-  if (node.outbox.length > 100) node.outbox.shift()
+const level = (node: Node, now: number) => {
+  const share = used(node, 'usd_per_day', now)! / node.data.limits.usd_per_day.value
+  return share >= 1 ? 2 : share >= 0.8 ? 1 : 0
+}
+
+/** False if nothing is sent, because the client switched the connection off. `last` is the one that says so. */
+export function emit(node: Node, type: Event['type'], at: number, data: Event['data'], last = false): boolean {
+  if (node.data.connection.mode === 'off' && !last) return false
+  node.send?.({ id: randomBytes(16).toString('hex'), at: iso(at), type, data })
+  return true
+}
+
+/** Says so when today's cost comes near the limit, or reaches it. */
+export function watchLimits(node: Node, now: number) {
+  const next = level(node, now)
+  if (next > node.level) {
+    emit(node, next === 2 ? 'limit_reached' : 'limit_near', now, { limit: 'usd_per_day', used: used(node, 'usd_per_day', now), value: node.data.limits.usd_per_day.value })
+  }
+  node.level = next
 }
 
 type Who = Pick<ChangeLine, 'by' | 'via' | 'person'>
 const inControl = (claims: Claims) => ({ by: claims.name, via: 'control', person: claims.sub }) as const
 
 export function record(node: Node, at: number, kind: ChangeLine['kind'], who: Who, what: string, more: Partial<ChangeLine> = {}) {
-  node.data.changes.unshift({ id: `chg_${node.data.random.hex(12)}`, at, kind, ...who, what, before: null, after: null, reason: null, ...more })
+  const line: ChangeLine = { id: `chg_${node.data.random.hex(12)}`, at, kind, ...who, what, before: null, after: null, reason: null, ...more }
+  node.data.changes.unshift(line)
+  // The connection has an event of its own
+  if (kind !== 'connection') {
+    const { at: _, person: __, ...sent } = line
+    emit(node, 'changed', at, sent)
+  }
 }
 
 const toolOf = (node: Node, run: SimRun, name: string): Tool | undefined => node.data.agents.find((a) => a.name === run.agent)?.tools.find((t) => t.name === name)
@@ -57,6 +87,7 @@ export function advance(node: Node, now: number) {
     const next = run.next
     if (!next || next.at > now) continue
     if (next.to === 'stopped') { end(node, run, next.at, 'stopped', 'stopped_by_person', 'A person stopped it'); continue }
+    if (next.to === 'paused') { end(node, run, next.at, 'stopped', 'paused', 'The agent was paused'); continue }
     if (node.data.broken) {
       run.steps.push(step(next.at, 'model', { error: true, outcome: 'model_unreachable', tokens_in: 0, tokens_out: 0, cost_usd: 0, ms: 20000 }))
       end(node, run, next.at, 'failed', 'model_unreachable', 'The model provider did not answer')
@@ -73,13 +104,14 @@ export function advance(node: Node, now: number) {
     run.answer = node.data.say(next.to === 'refused' ? 'A person said no to that.' : 'That is done.')
     end(node, run, next.at, 'done', null, null)
   }
+  watchLimits(node, now)
 }
 
 const line = (run: SimRun): RunLine => {
   const models = run.steps.filter((s) => s.kind === 'model')
   return {
     id: run.id, org_id: run.org_id, user_id: run.user_id, agent: run.agent, agent_version: run.agent_version, model: run.model,
-    status: run.status, reason_code: run.reason_code, outcome: run.outcome, confirmed: run.confirmed, stopping: run.next?.to === 'stopped', waiting_for: run.approval?.tool ?? null,
+    status: run.status, reason_code: run.reason_code, outcome: run.outcome, confirmed: run.confirmed, stopping: run.next?.to === 'stopped' || run.next?.to === 'paused', waiting_for: run.approval?.tool ?? null,
     model_calls: models.length, tokens_in: sum(models.map((s) => s.tokens_in)), tokens_out: sum(models.map((s) => s.tokens_out)), cost_usd: cost(run),
     created_at: iso(run.created), updated_at: iso(run.updated), ended_at: isoOrNull(run.ended),
   }
@@ -306,6 +338,7 @@ export const ROUTES: Route[] = [
     const run = byId(node, params[0]!)
     if (!run) return notFound()
     if (run.status !== 'waiting_for_approval') return wrongState('The run does not wait for a decision')
+    if (paused(node, run.agent)) return fail('paused', 'The agent is paused')
     if (run.approval?.id !== body.approval_id) return changedState()
     run.steps.push(step(now, 'approval', { tool: run.approval.tool, rule: 'ask a person', approved: body.approve, by: claims.name, via: 'control', outcome: body.approve ? 'approved' : 'refused' }))
     record(node, now, 'run', inControl(claims), `${body.approve ? 'Approved' : 'Refused'} ${run.approval.tool} for run ${run.id}`, { reason: claims.reason! })
@@ -332,6 +365,10 @@ export const ROUTES: Route[] = [
     if (!node.data.pauses.some((p) => p.agent === agent && p.via === 'control')) {
       node.data.pauses.push({ agent, since: now, ...inControl(claims), reason: claims.reason! })
       record(node, now, 'pause', inControl(claims), agent === null ? 'Paused all agents' : `Paused ${agent}`, { reason: claims.reason! })
+      // Working runs stop before their next step. Waiting ones keep waiting
+      for (const run of node.data.runs) {
+        if (run.status === 'running' && (agent === null || run.agent === agent) && run.next?.to !== 'stopped') { run.next = { at: now + 1000, to: 'paused' }; run.updated = now }
+      }
     }
     return { result: { agent, paused: true } }
   }),

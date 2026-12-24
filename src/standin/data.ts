@@ -22,7 +22,7 @@ export interface SimRun {
   approval: { id: string; tool: string; title: string; arguments: unknown; evidence: { check: string; ok: boolean; detail: string }[]; since: number } | null
   steps: Step[]
   /** A running run that ends at this time. */
-  next: { at: number; to: 'done' | 'stopped' | 'refused' | 'approved' } | null
+  next: { at: number; to: 'done' | 'stopped' | 'paused' | 'refused' | 'approved' } | null
 }
 /** `person` is the id from the pass, for what Control did. It is kept, and not sent. */
 export interface Pause { agent: string | null; since: number; by: string; via: Via; reason: string | null; person?: string }
@@ -165,6 +165,10 @@ export function makeRun(data: NodeData, created: number, fate: Fate, agentName?:
   }
 
   add(step(later(), 'scope', { rule: 'own data only', outcome: 'ok', ms: r.int(2, 30) }))
+  if (fate === 'paused') { // A run of a paused agent ends at once
+    finish('stopped', fate, 'The agent is paused')
+    return run
+  }
   if (fate === 'model_unreachable' || fate === 'model_error') {
     add(step(later(), 'model', { error: true, outcome: fate, tokens_in: 0, tokens_out: 0, cost_usd: 0, ms: fate === 'model_unreachable' ? 20000 : r.int(400, 3000) }))
     finish('failed', fate, fate === 'model_unreachable' ? 'The model provider did not answer' : 'The model provider returned an error')
@@ -222,14 +226,14 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   if (!profile) throw new Error(`No made-up node called ${id}`)
   const random = seeded(id)
   const old = id === 'old-mill-main'
-  const all = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits']
+  const all = ['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events']
   const limit = (value: number, ceiling: number): LimitValue => ({ value, file_value: value, ceiling })
   const data: NodeData = {
     id, random,
     say: (words) => (mark ? `${words} ${mark}` : words),
     version: old ? '0.6.2' : '1.4.0', commit: random.hex(12), model: old ? 'small-1' : 'small-2',
     started: now - 9 * DAY, deployed: now - 9 * DAY,
-    can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check'].includes(c)) : all,
+    can: old ? all.filter((c) => !['metrics', 'limits', 'set_limits', 'retry', 'text', 'check', 'events'].includes(c)) : all,
     connection: { mode: 'full', text: false, since: null, by: null },
     broken: false,
     agents: profile.agents(),
@@ -272,6 +276,7 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   if (stockPaused) {
     const pause = { by: 'Control Owner', via: 'control', reason: 'Waiting for the new stock list' } as const
     data.pauses = [{ agent: 'stock', since: now - stockPaused, ...pause }]
+    for (let i = 0; i < 3; i++) data.runs.push(makeRun(data, now - HOUR / 2 - i * HOUR, 'paused', 'stock'))
     record(stockPaused, 'pause', pause.by, 'Paused stock', { via: pause.via, reason: pause.reason })
   }
   if (id === 'lakeside-legal-main') {
@@ -288,6 +293,7 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   }
   if (id === 'tidy-homes-main') {
     data.pauses = [{ agent: null, since: now - pausedAt, by: 'user_144', via: 'client', reason: 'Checking the price list first' }]
+    for (let i = 0; i < 6; i++) add(HOUR / 6 + i * 0.75 * HOUR, 'paused')
     record(pausedAt, 'pause', 'user_144', 'Paused all agents', { reason: 'Checking the price list first' })
   }
   if (id === 'demo-shop-test') data.connection.text = true
