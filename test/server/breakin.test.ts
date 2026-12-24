@@ -1,4 +1,4 @@
-/** What the break-in test found (issue 32). Each of these failed before it was fixed. */
+/** What the break-in test found (issue 32), so that it stays fixed. */
 import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { connect as plainConnection, type AddressInfo } from 'node:net'
