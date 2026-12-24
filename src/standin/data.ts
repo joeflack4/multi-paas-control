@@ -3,12 +3,13 @@ import { createHash } from 'node:crypto'
 import type { Change, LimitName, ReasonCode, Run, RunLine } from '../shared/node-protocol.ts'
 
 export type Mode = 'on' | 'ask' | 'off'
+type Via = Change['via']
 export interface Tool { name: string; title: string; changes: boolean; file_mode: Mode; mode: Mode }
 export interface Agent { name: string; version: string; tools: Tool[] }
 
 export interface Step {
   at: number; kind: Run['steps'][number]['kind']
-  tool: string | null; rule: string | null; refused: boolean | null; approved: boolean | null; by: string | null; outcome: string | null
+  tool: string | null; rule: string | null; refused: boolean | null; approved: boolean | null; by: string | null; via: Via | null; outcome: string | null
   tokens_in: number | null; tokens_out: number | null; cost_usd: number | null; ms: number | null; error: boolean | null
   text: string | null; arguments: unknown; result: unknown
 }
@@ -23,9 +24,10 @@ export interface SimRun {
   /** A running run that ends at this time. */
   next: { at: number; to: 'done' | 'stopped' | 'refused' | 'approved' } | null
 }
-export interface Pause { agent: string | null; since: number; by: string; reason: string | null }
+/** `person` is the id from the pass, for what Control did. It is kept, and not sent. */
+export interface Pause { agent: string | null; since: number; by: string; via: Via; reason: string | null; person?: string }
 export interface LimitValue { value: number; file_value: number; ceiling: number }
-export type ChangeLine = Omit<Change, 'at'> & { at: number }
+export type ChangeLine = Omit<Change, 'at'> & { at: number; person?: string }
 
 export interface NodeData {
   id: string
@@ -111,7 +113,7 @@ const PROFILES: Record<string, Profile> = {
 export const NODE_IDS = Object.keys(PROFILES)
 
 export function step(at: number, kind: Step['kind'], more: Partial<Step> = {}): Step {
-  return { at, kind, tool: null, rule: null, refused: null, approved: null, by: null, outcome: null, tokens_in: null, tokens_out: null, cost_usd: null, ms: null, error: null, text: null, arguments: null, result: null, ...more }
+  return { at, kind, tool: null, rule: null, refused: null, approved: null, by: null, via: null, outcome: null, tokens_in: null, tokens_out: null, cost_usd: null, ms: null, error: null, text: null, arguments: null, result: null, ...more }
 }
 
 export function modelStep(data: NodeData, at: number): Step {
@@ -153,6 +155,7 @@ export function makeRun(data: NodeData, created: number, fate: Fate, agentName?:
     created, updated: created, ended: null, message: data.say(r.pick(PROFILES[data.id]!.messages)), answer: null, reason: null,
     tools: Object.fromEntries(who.tools.flatMap((t) => (t.mode === 'on' ? [] : [[t.name, t.mode]]))), approval: null, steps: [], next: null,
   }
+  if (fate === 'refused') fate = 'declined' // A refused run is a done one
   let at = created
   const later = () => (at += r.int(300, 2500))
   const add = (s: Step) => run.steps.push(s)
@@ -183,7 +186,7 @@ export function makeRun(data: NodeData, created: number, fate: Fate, agentName?:
   } else if (fate === 'done' || fate === 'declined') {
     if (fate === 'done' && writes.length && r.next() < 0.25) {
       const t = r.pick(writes)
-      if (t.file_mode === 'ask') add(step(later(), 'approval', { tool: t.name, rule: 'ask a person', approved: true, by: `user_${r.int(100, 399)}`, outcome: 'approved' }))
+      if (t.file_mode === 'ask') add(step(later(), 'approval', { tool: t.name, rule: 'ask a person', approved: true, by: `user_${r.int(100, 399)}`, via: 'client', outcome: 'approved' }))
       add(toolStep(data, later(), t))
       run.confirmed = true
     }
@@ -238,7 +241,7 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     runs: [], changes: [],
   }
   const record = (ago: number, kind: ChangeLine['kind'], by: string, what: string, more: Partial<ChangeLine> = {}) =>
-    data.changes.push({ id: `chg_${random.hex(12)}`, at: now - ago, kind, by, what, before: null, after: null, reason: null, ...more })
+    data.changes.push({ id: `chg_${random.hex(12)}`, at: now - ago, kind, by, via: by === 'node' ? 'node' : 'client', what, before: null, after: null, reason: null, ...more })
 
   record(9 * DAY, 'started', 'node', `Started version ${data.version}`)
   record(20 * DAY, 'tool', 'user_201', `Made a tool of ${data.agents[0]!.name} ask a person`, { before: 'on', after: 'ask' })
@@ -246,7 +249,9 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
 
   const pausedAt = 5 * HOUR
   const codes = id === 'demo-shop-test' ? USUAL.filter((c) => c !== 'tool_failed') : USUAL
-  const add = (ago: number, fate: Fate) => data.runs.push(makeRun(data, now - ago, fate))
+  // Since when Control has had the stock agent of the bookshop paused: it has no newer runs
+  const stockPaused = id === 'harbor-books-main' ? 6 * HOUR : 0
+  const add = (ago: number, fate: Fate) => data.runs.push(makeRun(data, now - ago, fate, ago < stockPaused ? 'support' : undefined))
   if (id === 'pine-dental-main') {
     data.broken = true
     data.version = '1.4.1'
@@ -264,6 +269,11 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     data.runs.at(-1)!.next = { at: now + (10 + i * 5) * 60_000, to: 'done' }
   }
 
+  if (stockPaused) {
+    const pause = { by: 'Control Owner', via: 'control', reason: 'Waiting for the new stock list' } as const
+    data.pauses = [{ agent: 'stock', since: now - stockPaused, ...pause }]
+    record(stockPaused, 'pause', pause.by, 'Paused stock', { via: pause.via, reason: pause.reason })
+  }
   if (id === 'lakeside-legal-main') {
     data.connection = { mode: 'off', text: false, since: now - 3 * DAY, by: 'user_310' }
     record(3 * DAY, 'connection', 'user_310', 'Switched the connection off', { before: 'full', after: 'off' })
@@ -277,7 +287,7 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     data.limits.usd_per_day = limit(Math.ceil((spent / 0.92) * 1000) / 1000, 1)
   }
   if (id === 'tidy-homes-main') {
-    data.pauses = [{ agent: null, since: now - pausedAt, by: 'user_144', reason: 'Checking the price list first' }]
+    data.pauses = [{ agent: null, since: now - pausedAt, by: 'user_144', via: 'client', reason: 'Checking the price list first' }]
     record(pausedAt, 'pause', 'user_144', 'Paused all agents', { reason: 'Checking the price list first' })
   }
   if (id === 'demo-shop-test') data.connection.text = true
