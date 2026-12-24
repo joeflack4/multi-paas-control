@@ -1,36 +1,190 @@
+/** The first two minutes of a call, from top to bottom (docs/plan.md). "Is it up?" is above, in the node's top part. */
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import type { NodeLine } from '../../../shared/api.ts'
+import type { NodeLine, Overview as Data, Part, TimelineLine } from '../../../shared/api.ts'
+import { unusualChange } from '../../../shared/unusual.ts'
+import { duration, reason, sentence, usd, whole } from '../../data/format.ts'
+import { useOverview } from '../../data/call.ts'
 import { can } from '../../data/nodes.ts'
-import { useRuns } from '../../data/runs.ts'
-import { ErrorBox, Skeleton } from '../../ui/basics.tsx'
-import { RunTable } from '../../ui/RunTable.tsx'
-import { NoRuns } from './Runs.tsx'
+import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
+import { OutcomeBadge } from '../../ui/Badge.tsx'
+import { ClientTime, Time, useNow } from '../../ui/Time.tsx'
+import { ClientSummary, FindFault } from './CallTools.tsx'
 import { useNodeContext } from './Node.tsx'
+import { NoRuns } from './Runs.tsx'
 
-function Latest({ node, status, title, empty }: { node: NodeLine; status: string; title: string; empty: string }) {
-  const runs = useRuns(node.id, { status }, 5)
-  const lines = runs.data?.pages[0]?.runs
+const WHY: Record<string, string> = {
+  unreachable: 'The node didn’t answer.', switched_off: 'The client switched this node off.', unsupported: 'This node’s version can’t tell.',
+}
+
+/** A part of the overview: its title, and either what it holds or why it can't be told. */
+function Section<T>({ title, part, more, children }: { title: string; part?: Part<T>; more?: ReactNode; children: (value: T) => ReactNode }) {
   return (
-    <section>
-      <div className="sectionhead">
-        <h2>{title}</h2>
-        <Link to={`runs?status=${status}`}>All of these</Link>
-      </div>
-      {runs.error ? <ErrorBox error={runs.error} onRetry={() => void runs.refetch()} /> : null}
-      {runs.isPending ? <Skeleton rows={3} /> : null}
-      {lines ? (lines.length ? <RunTable node={node.id} runs={lines} label={title} /> : <p className="empty">{empty}</p>) : null}
+    <section aria-label={title}>
+      <div className="sectionhead"><h2>{title}</h2>{more}</div>
+      {!part ? <Skeleton rows={2} /> : part.ok ? children(part.value) : <p className="empty">{WHY[part.why] ?? 'This couldn’t be read.'}</p>}
     </section>
   )
 }
 
+function Reaches({ node }: { node: NodeLine }) {
+  const status = node.state === 'switched_off' ? null : node.status
+  const last = status?.counts.last_run_at
+  const refused = status?.app_refused_24h
+  return (
+    <section aria-label="Does the client’s app reach it?">
+      <h2>Does the client’s app reach it?</h2>
+      {last || refused ? (
+        <Facts items={[
+          ...(last ? [['Last run started', <><Time at={last} /><ClientTime at={last} zone={node.time_zone} /></>] as [string, ReactNode]] : []),
+          ...(refused ? [['Refused requests, 24 h', refused.wrong_key + refused.too_many + refused.invalid
+            ? <>{whole(refused.wrong_key + refused.too_many + refused.invalid)}<span className="sub">{refused.wrong_key} wrong key · {refused.too_many} too many · {refused.invalid} not valid</span></>
+            : 'None'] as [string, ReactNode]] : []),
+        ]} />
+      ) : <p className="empty">{status ? 'This node’s version doesn’t say when the last run started, or what it refused.' : 'Not known while the node gives no answer.'}</p>}
+    </section>
+  )
+}
+
+function Line({ line, zone }: { line: TimelineLine; zone: string | null }) {
+  return (
+    <li>
+      <span className="when"><Time at={line.at} /><ClientTime at={line.at} zone={zone} /></span>
+      <div>
+        <p><strong>{line.what}</strong>{line.before !== null && line.after !== null ? <span className="quiet"> {line.before} → {line.after}</span> : null}
+          {line.outcome && line.outcome !== 'ok' ? <> <OutcomeBadge outcome={line.outcome} /></> : null}</p>
+        <p className="quiet">{line.by} · {line.via === 'client' ? 'at the client' : line.via === 'control' ? 'from Control' : 'the node itself'}{line.reason ? ` · ${line.reason}` : ''}</p>
+      </div>
+    </li>
+  )
+}
+
+function Changed({ node, data }: { node: NodeLine; data: Data | undefined }) {
+  const timeline = data?.timeline
+  const lines = timeline?.lines ?? []
+  return (
+    <section aria-label="What changed?">
+      <h2>What changed?</h2>
+      {!timeline ? <Skeleton rows={3} /> : null}
+      {timeline && !timeline.node.ok ? <p className="quiet">{WHY[timeline.node.why] ?? 'The node’s changes couldn’t be read.'} Only what was done from Control is shown.</p> : null}
+      {timeline && !lines.length ? <p className="empty">No changes are known.</p> : null}
+      {lines.length ? (
+        <ul className="timeline">
+          {lines.slice(0, 6).map((line, i) => <Line key={i} line={line} zone={node.time_zone} />)}
+        </ul>
+      ) : null}
+      {lines.length > 6 ? (
+        <details>
+          <summary>{lines.length - 6} older</summary>
+          <ul className="timeline">{lines.slice(6).map((line, i) => <Line key={i} line={line} zone={node.time_zone} />)}</ul>
+        </details>
+      ) : null}
+    </section>
+  )
+}
+
+function Waited({ since }: { since: string }) {
+  const now = useNow()
+  return <>{duration(Math.max(0, Math.round((now - Date.parse(since)) / 60_000)) * 60_000).replace(/ 0 s$/, '')}</>
+}
+
+const LIMITS: Record<string, [string, (n: number) => string]> = {
+  model_calls_per_run: ['Model calls for one run', whole], usd_per_run: ['Cost of one run', usd], usd_per_day: ['Cost today', usd],
+  usd_per_day_per_company: ['Cost today, the dearest company', usd], runs_per_minute: ['Runs in the last minute', whole],
+}
+
 export function Overview() {
   const node = useNodeContext()
-  if (node.state === 'switched_off' || !can(node, 'runs')) return <NoRuns node={node} />
-  if (node.state === 'unreachable') return <p className="empty">Runs can’t be read while the node doesn’t answer. Press “Check now” to try again.</p>
+  const overview = useOverview(node.id)
+  const data = overview.data
+  const off = node.state === 'switched_off'
+  const gone = node.state === 'unreachable'
   return (
     <>
-      <Latest node={node} status="failed" title="Latest failed runs" empty="No failed runs." />
-      <Latest node={node} status="waiting_for_approval" title="Waiting for a person" empty="Nothing is waiting." />
+      <FindFault key={node.id} node={node} />
+      {overview.error ? <ErrorBox error={overview.error} onRetry={() => void overview.refetch()} /> : null}
+      <Reaches node={node} />
+      <Changed node={node} data={data} />
+      {gone ? <p className="empty">Runs can’t be read while the node doesn’t answer. Press “Check now” to try again.</p> : off || !can(node, 'runs') ? <NoRuns node={node} /> : (
+        <>
+          <Section title="Failures, last 24 hours" part={data?.failures} more={<Link to="runs?status=failed&time=24h">All of these</Link>}>
+            {({ groups, total, more }) => groups.length ? (
+              <>
+                <p>{more ? 'At least ' : ''}{whole(total)} failed.</p>
+                <table className="list runs failures" aria-label="Failures by reason">
+                  <thead><tr><th>Why</th><th>Runs</th><th>Began</th><th>Newest</th></tr></thead>
+                  <tbody>
+                    {groups.map((g) => (
+                      <tr key={g.reason_code}>
+                        <td className="title"><Link to={`runs?status=failed&reason_code=${encodeURIComponent(g.reason_code)}&time=24h`}>{reason(g.reason_code)}</Link></td>
+                        <td data-label="Runs" className="number">{whole(g.count)}</td>
+                        <td data-label="Began"><Time at={g.began_at} /><ClientTime at={g.began_at} zone={node.time_zone} /></td>
+                        <td data-label="Newest"><Link to={`runs/${g.latest_run}`}><code>{g.latest_run.slice(0, 8)}</code></Link> <Time at={g.latest_at} /></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : <p className="empty">No failed runs in the last 24 hours.</p>}
+          </Section>
+          <Section title="Wrong answers, not failures" part={data?.unusual} more={<Link to="charts">Charts</Link>}>
+            {(unusual) => unusual.length ? (
+              <ul className="unusual">
+                {unusual.map((u) => (
+                  <li key={u.metric + (u.since?.at ?? '')}>
+                    <strong>{unusualChange(u)}</strong>{' '}
+                    {u.since ? <>since {u.since.kind === 'version' ? 'the update' : `the ${sentence(u.since.kind).toLowerCase()} change`} <Time at={u.since.at} /></> : 'this week, against the week before'}
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="empty">Nothing unusual against the week before: refusals, failures, time and cost.</p>}
+          </Section>
+          <section aria-label="Which run does the client mean?">
+            <h2>Which run does the client mean?</h2>
+            <p><Link to="runs">Find a run</Link> by user, request id, run id or time.</p>
+          </section>
+          <Section title="Waiting for a person" part={data?.waiting} more={<Link to="runs?status=waiting_for_approval">All of these</Link>}>
+            {(waiting) => waiting.length ? (
+              <table className="list runs" aria-label="Waiting for a person">
+                <thead><tr><th>Run</th><th>Waits to</th><th>Agent</th><th>For</th></tr></thead>
+                <tbody>
+                  {waiting.slice(0, 5).map((w) => (
+                    <tr key={w.id}>
+                      <td className="title"><Link to={`runs/${w.id}`}><code>{w.id.slice(0, 8)}</code></Link></td>
+                      <td data-label="Waits to">{w.tool ? <>Approve <code>{w.tool}</code></> : '—'}</td>
+                      <td data-label="Agent">{w.agent}</td>
+                      <td data-label="For"><Waited since={w.since} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p className="empty">Nothing is waiting.</p>}
+          </Section>
+        </>
+      )}
+      {off || gone ? null : (
+        <Section title="Limits and cost" part={data?.limits}>
+          {(limits) => (
+            <Facts items={limits.map((l) => {
+              const [label, format] = LIMITS[l.name] ?? [l.name, whole]
+              const share = l.used === null || l.value <= 0 ? 0 : l.used / l.value
+              return [label, <>
+                {l.used === null ? `At most ${format(l.value)}` : `${format(l.used)} of ${format(l.value)}`}
+                {share >= 0.8 ? <span className="sub problem">{share >= 1 ? 'This limit is reached' : 'Close to this limit'}</span> : null}
+              </>]
+            })} />
+          )}
+        </Section>
+      )}
+      <section aria-label="What can I do now?">
+        <h2>What can I do now?</h2>
+        <ul>
+          {off || !can(node, 'stop') ? null : <li><Link to="runs?status=running">Stop a working run</Link></li>}
+          {off || !can(node, 'stop') ? null : <li><Link to="runs?status=waiting_for_approval">Stop a waiting run</Link></li>}
+          <li><Link to="record">See what was done from Control</Link></li>
+        </ul>
+      </section>
+      <ClientSummary key={`summary-${node.id}`} node={node} />
     </>
   )
 }

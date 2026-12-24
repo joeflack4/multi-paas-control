@@ -15,7 +15,7 @@ export type NodeProblem = z.infer<typeof ErrorCode> | 'unreachable' | 'bad_answe
  * `sure`: whether a change certainly didn't happen. It's false when the request may have arrived and no clear answer came back.
  * `unreachable` with `sure` means that nothing was sent.
  */
-export type NodeAnswer<T> = { ok: true; value: T } | { ok: false; code: NodeProblem; sure: boolean; since: string | null }
+export type NodeAnswer<T> = { ok: true; value: T } | { ok: false; code: NodeProblem; sure: boolean; since: string | null; /** How far the node's clock is ahead of ours, from its `Date` header */ skewMs?: number }
 
 export interface NodeRequest<S extends z.ZodType> {
   node: { id: string; base_url: string }
@@ -51,8 +51,9 @@ export function nodeClient({ db, encryptionKey, dev, timeoutMs = 20_000, find = 
     // A clear no counts only with the status and code that belong together
     const error = NodeError.safeParse(json).data
     const code = ErrorCode.safeParse(error?.code).data
+    const skew = Date.parse(answer.date ?? '') - Date.now()
     // A fault in the middle of a change says nothing about how far it came
-    if (code && STATUS[code] === answer.status) return { ok: false, code, sure: code !== 'node_fault', since: error?.since ?? null }
+    if (code && STATUS[code] === answer.status) return { ok: false, code, sure: code !== 'node_fault', since: error?.since ?? null, ...(code === 'wrong_pass' && Math.abs(skew) > 5000 ? { skewMs: skew } : {}) }
     return { ok: false, code: answer.status >= 500 ? 'unreachable' : 'bad_answer', sure: false, since: null }
   }
 }
@@ -63,7 +64,7 @@ const STATUS: Record<z.infer<typeof ErrorCode>, number> = {
   looser: 422, above_ceiling: 422, invalid: 422, too_many: 429,
 }
 
-type Sent = { ok: true; status: number; body: string } | { ok: false; sent: boolean; tooMuch: boolean }
+type Sent = { ok: true; status: number; body: string; date: string | undefined } | { ok: false; sent: boolean; tooMuch: boolean }
 interface Send { baseUrl: string; dev: boolean; timeoutMs: number; find: Resolve; method: string; path: string; text: string; pass: string }
 
 /** One request on its own connection. Doesn't follow redirects: a 3xx is an answer like any other, and not a good one. */
@@ -104,7 +105,7 @@ function send({ baseUrl, dev, timeoutMs, find, method, path, text, pass }: Send)
       })
       response.on('error', () => fail())
       response.on('aborted', () => fail())
-      response.on('end', () => { if (response.complete) end({ ok: true, status: response.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8') }) })
+      response.on('end', () => { if (response.complete) end({ ok: true, status: response.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8'), date: response.headers.date }) })
     })
     request.end(text)
   })

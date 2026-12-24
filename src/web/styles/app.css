@@ -217,3 +217,53 @@ dialog h2 { margin: 0 0 8px; font-size: 17px; }
   button.time { min-height: 0; }
   input, select, textarea, .filters label > :is(input, select) { font-size: 16px; }
 }
+
+/* A call: findings, timeline, summary */
+.findings, .timeline { list-style: none; margin: 8px 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.findings li, .timeline li { padding: 9px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.findings li:last-child, .timeline li:last-child { border-bottom: 0; }
+.findings .what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.timeline li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; }
+.timeline .when { color: var(--quiet); }
+.unusual { margin: 8px 0; padding: 8px 12px 8px 30px; background: var(--warn-bg); border-left: 4px solid var(--warn); border-radius: var(--radius); }
+.summary textarea { max-width: 720px; }
+summary { cursor: pointer; }
+@media (max-width: 500px) { .timeline li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
+
+/* Charts. The series colours were checked for both themes, for colour blindness too */
+:root {
+  --series-answered: light-dark(#257de0, #338ced);
+  --series-refused: light-dark(#f2a600, #d28e05);
+  --series-stopped: light-dark(#6a4ce2, #9887ef);
+  --series-failed: light-dark(#ec4647, #eb6263);
+  --series-second: light-dark(#f47230, #e76624);
+}
+.ranges { width: max-content; }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 10px; }
+.stale { opacity: 0.55; }
+.chart { margin: 0; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+.chart figcaption { font-weight: 700; margin-bottom: 4px; }
+.chart .plot { min-width: 0; overflow: hidden; }
+.chart svg { display: block; touch-action: pan-y; }
+.chart text { fill: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .grid { stroke: var(--line); }
+.chart .axis, .chart .cross { stroke: var(--control-line); }
+.chart .stroke { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; margin: 4px 0; padding: 0; font-size: 12.5px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.key { width: 10px; height: 10px; border-radius: 2px; }
+.key.line { height: 2px; width: 14px; }
+.answered, .spend, .p50 { --series: var(--series-answered); }
+.refused { --series: var(--series-refused); }
+.stopped { --series: var(--series-stopped); }
+.failed.fill, .key.failed { --series: var(--series-failed); }
+.p95 { --series: var(--series-second); }
+.fill, .dot { fill: var(--series); }
+.stroke { stroke: var(--series); }
+.key { background: var(--series); }
+.readout { min-height: 20px; font-size: 12.5px; }
+.tablebox { max-height: 260px; overflow: auto; }
+.tablebox table { border-collapse: collapse; width: 100%; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.tablebox th, .tablebox td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); }
+@media (max-width: 800px) { .list.runs.failures tr { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
