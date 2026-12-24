@@ -9,7 +9,7 @@ import { LIMITS } from '../../data/limits.ts'
 import { blocked } from '../../data/may.ts'
 import { useOverview } from '../../data/call.ts'
 import { can } from '../../data/nodes.ts'
-import { limitHidden, Mark, useHidden } from '../../data/view.tsx'
+import { Mark, useLimitHidden } from '../../data/view.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { OutcomeBadge } from '../../ui/Badge.tsx'
 import { ClientTime, Time, useNow } from '../../ui/Time.tsx'
@@ -137,7 +137,7 @@ export function Overview() {
   const node = useNodeContext()
   const overview = useOverview(node.id)
   const data = overview.data
-  const hidden = useHidden(node)
+  const limitHidden = useLimitHidden(node)
   const off = node.state === 'switched_off'
   const gone = node.state === 'unreachable'
   return (
@@ -212,7 +212,7 @@ export function Overview() {
               return [label, <>
                 {l.used === null ? `At most ${format(l.value)}` : `${format(l.used)} of ${format(l.value)}`}
                 {share >= 0.8 ? <span className="sub problem">{share >= 1 ? 'This limit is reached' : 'Close to this limit'}</span> : null}
-                <Mark show={limitHidden(hidden, l.name)} />
+                <Mark show={limitHidden(l.name)} />
               </>]
             })} />
           )}
