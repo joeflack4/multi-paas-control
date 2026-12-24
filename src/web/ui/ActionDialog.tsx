@@ -16,7 +16,7 @@ type View =
 const UNSURE = 'Nobody knows whether this happened. Check the node before trying again.'
 
 function reread() {
-  for (const key of ['node', 'nodes', 'runs', 'run', 'record']) void queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['node', 'nodes', 'runs', 'run', 'record', 'overview']) void queryClient.invalidateQueries({ queryKey: [key] })
 }
 
 /** The two steps, for every action: show what will happen, then confirm. */

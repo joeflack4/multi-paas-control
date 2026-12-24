@@ -1,0 +1,173 @@
+/** The parts of a call that work without asking anything: faults, what is unusual, the summary, times. */
+import { describe, expect, test } from 'vitest'
+import { findFaults, type Gathered } from '../src/server/faults.ts'
+import { summaryText } from '../src/server/summary.ts'
+import { unusual } from '../src/server/unusual.ts'
+import type { Change, Metrics, Status } from '../src/shared/node-protocol.ts'
+import { unusualWords } from '../src/shared/unusual.ts'
+import { fromLocal, pasted } from '../src/web/data/zone.ts'
+import { roundUp } from '../src/web/ui/Chart.tsx'
+
+const HOUR = 3600_000
+const now = Date.parse('2026-12-23T12:00:00.000Z')
+const ago = (hours: number) => new Date(now - hours * HOUR).toISOString()
+
+const status = (more: Partial<Status> = {}): Status => ({
+  protocol: 1, node: 'shop-main', version: '1.0', commit: null, started_at: ago(200), deployed_at: null, now: ago(0),
+  services: [{ name: 'agents', kind: 'multipaas', health: 'healthy', detail: null }], connection: { mode: 'full', text: false, since: null, by: null },
+  can: ['check', 'metrics', 'limits', 'retry', 'text'], pauses: [], counts: { running: 0, waiting: 0, runs_24h: 20, failed_24h: 0, oldest_waiting_at: null, last_run_at: ago(0.1) },
+  today: { usd: 1, usd_limit: 10 }, model: 'm', ...more,
+})
+const gathered = (more: Partial<Gathered> = {}, s: Partial<Status> = {}): Gathered => ({
+  status: { ok: true, value: status(s) }, check: null, agents: null, limits: null, failures: null, waiting: null, changes: null, unusual: null, usualRuns: null, ...more,
+})
+const ids = (g: Gathered) => findFaults(g, now).map((f) => f.id)
+const change = (kind: Change['kind'], hours: number): Change => ({ id: kind, at: ago(hours), kind, by: 'user_9', via: 'client', what: `A ${kind}`, before: null, after: null, reason: 'Secret reason' })
+const group = (count: number, began: number, reason_code = 'model_unreachable') => ({ reason_code, count, began_at: ago(began), latest_at: ago(0.1), latest_run: 'a'.repeat(32) })
+
+describe('find the fault', () => {
+  test('a healthy node has no findings', () => expect(ids(gathered())).toEqual([]))
+
+  test('a node that gives no status: only why', () => {
+    const not = (code: 'unreachable' | 'wrong_pass' | 'switched_off' | 'node_fault' | 'not_found' | 'bad_answer', skewMs?: number) =>
+      findFaults(gathered({ status: { ok: false, code, since: null, skewMs }, failures: { groups: [group(9, 1)], total: 9 } }), now)
+    expect(not('unreachable').map((f) => f.id)).toEqual(['unreachable'])
+    expect(not('switched_off').map((f) => f.id)).toEqual(['off'])
+    expect(not('node_fault').map((f) => f.id)).toEqual(['fault'])
+    expect(not('not_found').map((f) => f.id)).toEqual(['setup'])
+    expect(not('bad_answer').map((f) => f.id)).toEqual(['answer'])
+    expect(not('wrong_pass', 500).map((f) => f.id)).toEqual(['pass'])
+    expect(not('wrong_pass').map((f) => f.id)).toEqual(['pass'])
+    expect(not('wrong_pass', 120_000)[0]).toMatchObject({ id: 'clock', means: expect.stringContaining('120 seconds ahead of ours') })
+    expect(not('wrong_pass', -90_000)[0]!.means).toContain('90 seconds behind ours')
+  })
+
+  test('the node’s own check says it, or else its services', () => {
+    const services = [{ name: 'agents', kind: 'multipaas', health: 'unhealthy' as const, detail: 'No model' }]
+    expect(ids(gathered({}, { services }))).toEqual(['service.agents'])
+    const check = { checks: [{ name: 'model_provider', ok: false, detail: 'No answer', ms: 20000 }, { name: 'database', ok: true, detail: 'Fine', ms: 1 }, { name: 'clock', ok: null, detail: 'Unknown', ms: null }] }
+    expect(ids(gathered({ check }, { services }))).toEqual(['check.model_provider'])
+  })
+
+  test('limits reached or near, also for a node that can’t list them', () => {
+    expect(findFaults(gathered({}, { today: { usd: 10, usd_limit: 10 } }), now)[0]).toMatchObject({ id: 'limit.usd_per_day', severity: 'critical' })
+    expect(findFaults(gathered({}, { today: { usd: 8, usd_limit: 10 } }), now)[0]).toMatchObject({ severity: 'warning' })
+    const limits = [{ name: 'runs_per_minute' as const, value: 30, used: 30, file_value: 30, ceiling: 60 }, { name: 'usd_per_run' as const, value: 1, used: null, file_value: 1, ceiling: 2 }]
+    expect(ids(gathered({ limits }))).toEqual(['limit.runs_per_minute'])
+  })
+
+  test('pauses and who made them, stricter tools, old approvals, read only, an old version', () => {
+    const found = findFaults(gathered({
+      agents: { agents: [{ name: 'support', version: '1', paused: false, tools: [{ name: 'mail', title: 'Mail', changes: true, file_mode: 'on', mode: 'off' }, { name: 'find', title: 'Find', changes: false, file_mode: 'on', mode: 'on' }] }] },
+      waiting: [{ id: 'a'.repeat(32), agent: 'support', tool: 'mail', since: ago(3) }, { id: 'b'.repeat(32), agent: 'support', tool: 'mail', since: ago(0.2) }],
+    }, {
+      pauses: [{ agent: null, since: ago(5), by: 'user_9', via: 'client', reason: 'Holiday' }], connection: { mode: 'read', text: false, since: ago(100), by: 'user_9' }, can: ['metrics', 'limits', 'retry', 'text'],
+    }), now)
+    expect(found.map((f) => f.id)).toEqual(['pause.all', 'tools', 'waiting', 'read_only', 'old'])
+    expect(found[0]).toMatchObject({ severity: 'critical', means: expect.stringContaining('by user_9 at the client'), next: expect.stringContaining('Only they') })
+    expect(found[1]!.means).toContain('support: mail is off')
+    expect(found[2]!.title).toBe('1 run has waited long for a person')
+    expect(found[4]!.means).toContain('test itself')
+  })
+
+  test('many failures for one reason, and failures right after a change', () => {
+    const failures = { groups: [group(9, 1.9), group(2, 1, 'tool_failed'), group(4, 20, 'tool_unsure')], total: 15 }
+    const found = findFaults(gathered({ failures, changes: [change('version', 2)] }), now)
+    expect(found.map((f) => f.id)).toEqual(['after.model_unreachable', 'failures.tool_unsure'])
+    expect(found[0]).toMatchObject({ severity: 'critical', title: 'Failures began right after an update', to: 'runs?status=failed&reason_code=model_unreachable&time=24h' })
+    // A change long before is not the cause
+    expect(ids(gathered({ failures, changes: [change('version', 8)] }))).toEqual(['failures.model_unreachable', 'failures.tool_unsure'])
+  })
+
+  test('silence and refused requests', () => {
+    const quiet = { counts: { ...status().counts, last_run_at: ago(30) } }
+    expect(ids(gathered({}, quiet))).toEqual(['silent'])
+    expect(ids(gathered({ usualRuns: 2 }, quiet))).toEqual([])
+    expect(ids(gathered({ usualRuns: 100 }, { counts: { ...status().counts, last_run_at: ago(7) } }))).toEqual(['silent'])
+    expect(ids(gathered({}, { counts: { ...status().counts, last_run_at: null } }))).toEqual([])
+    const refused = findFaults(gathered({}, { app_refused_24h: { wrong_key: 6, too_many: 1, invalid: 0 } }), now)
+    expect(refused[0]).toMatchObject({ id: 'refused', severity: 'critical', means: expect.stringContaining('6 with a wrong key, 1 as too many') })
+    expect(ids(gathered({}, { app_refused_24h: { wrong_key: 1, too_many: 1, invalid: 0 } }))).toEqual([])
+  })
+
+  test('a rise in failures isn’t said twice', () => {
+    const unusual = [{ metric: 'failures' as const, before: 0.05, after: 0.9, since: null }]
+    expect(ids(gathered({ unusual }))).toEqual(['unusual.failures'])
+    expect(ids(gathered({ unusual, failures: { groups: [group(9, 1)], total: 9 } }))).toEqual(['failures.model_unreachable'])
+  })
+
+  test('worst first', () => {
+    const found = findFaults(gathered({ unusual: [{ metric: 'p50', before: 2, after: 9, since: null }] }, { today: { usd: 11, usd_limit: 10 }, connection: { mode: 'read', text: false, since: null, by: null } }), now)
+    expect(found.map((f) => f.severity)).toEqual(['critical', 'info', 'info'])
+  })
+})
+
+/** 14 days by the hour, two runs an hour. */
+function points(of: (hoursAgo: number) => Partial<Metrics['points'][number]> = () => ({})): Metrics['points'] {
+  return Array.from({ length: 14 * 24 }, (_, i) => {
+    const hours = 14 * 24 - i
+    return { at: ago(hours), done: 2, refused: 0, failed: 0, stopped: 0, cost_usd: 0.002, tokens_in: 1, tokens_out: 1, seconds_p50: 3, seconds_p95: 6, tool_calls: 1, tool_failures: 0, ...of(hours) }
+  })
+}
+
+describe('what is unusual', () => {
+  test('nothing when nothing changed, and nothing from too few runs', () => {
+    expect(unusual(points(), [change('tool', 26)], now)).toEqual([])
+    expect(unusual(points((h) => ({ done: h === 1 ? 2 : 0, refused: h === 1 ? 2 : 0 })), [], now)).toEqual([])
+  })
+
+  test('refusals since a change, said once', () => {
+    const found = unusual(points((h) => ({ refused: h <= 26 && h % 2 ? 1 : 0 })), [change('tool', 26), change('pause', 1)], now)
+    expect(found).toEqual([{ metric: 'refusals', before: 0, after: 0.25, since: { at: ago(26), kind: 'tool' } }])
+    expect(unusualWords(found[0]!, () => '10:05')).toBe('Refusals went from 0% to 25% since the tool change at 10:05')
+  })
+
+  test('failures, time and cost against the week before', () => {
+    const found = unusual(points((h) => (h <= 168 ? { done: 1, failed: 1, seconds_p50: 9, seconds_p95: 30, cost_usd: 0.01 } : {})), [], now)
+    expect(found.map((u) => u.metric)).toEqual(['failures', 'p50', 'p95', 'cost'])
+    expect(found.every((u) => u.since === null)).toBe(true)
+  })
+
+  test('unconfirmed work only where the node counts it', () => {
+    expect(unusual(points((h) => ({ unconfirmed: h <= 168 ? 1 : 0 })), [], now).map((u) => u.metric)).toEqual(['unconfirmed'])
+    expect(unusual(points(), [], now)).toEqual([])
+  })
+})
+
+describe('the summary', () => {
+  const facts = {
+    status: status({ pauses: [{ agent: 'support', since: ago(5), by: 'Jo Secret', via: 'client' as const, reason: 'Secret reason' }] }),
+    failures: { groups: [group(9, 2)], total: 9 }, unusual: [{ metric: 'refusals' as const, before: 0.02, after: 0.31, since: null }],
+    changes: [change('version', 2)], done: [{ type: 'run.stop' as const, at: ago(1) }],
+  }
+  test('counts and codes, and no names or reasons', () => {
+    const text = summaryText(facts, null)
+    expect(text).toContain('9 requests failed out of 20: 9 because of the model provider not answering. The first was on 23 Dec, 10:00 UTC.')
+    expect(text).toContain('Refusals went from 2% to 31% this week')
+    expect(text).toContain('- 23 Dec, 10:00 UTC: The software was updated.\n- 23 Dec, 11:00 UTC: We stopped a run.')
+    expect(text).toContain('The pause was set on your side')
+    expect(text).not.toMatch(/Secret|user_9|support|aaaa/)
+  })
+  test('in the client’s time zone, when there is one', () => expect(summaryText(facts, 'America/New_York')).toContain('23 Dec, 05:00'))
+  test('a node that doesn’t answer, and a quiet one', () => {
+    const none = { status: null, failures: null, unusual: [], changes: [], done: [] }
+    expect(summaryText(none, null)).toContain('can’t reach')
+    expect(summaryText({ ...none, status: status() }, null)).toContain('no failures in the last 24 hours and nothing unusual')
+  })
+})
+
+describe('times and pasting', () => {
+  test('a time on another clock, also where it changes', () => {
+    expect(fromLocal('2026-12-23T10:00', 'Europe/Berlin')).toBe('2026-12-23T09:00:00.000Z')
+    expect(fromLocal('2026-07-01T10:00', 'America/New_York')).toBe('2026-07-01T14:00:00.000Z')
+    expect(fromLocal('2026-03-29T12:00', 'Europe/Berlin')).toBe('2026-03-29T10:00:00.000Z')
+    expect(fromLocal('', null)).toBeUndefined()
+    expect(fromLocal('nonsense', null)).toBeUndefined()
+  })
+  test('a run id, a request id, or neither', () => {
+    expect(pasted('0123456789abcdef'.repeat(2))).toBe('run')
+    expect(pasted('req_0123abcd')).toBe('request')
+    expect(pasted('support')).toBeNull()
+  })
+  test('the end of an axis', () => expect([0, 1, 7, 42, 0.0031].map(roundUp)).toEqual([1, 1, 10, 50, 0.004]))
+})

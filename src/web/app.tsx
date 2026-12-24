@@ -1,5 +1,6 @@
 import { Link, Navigate, Route, Routes } from 'react-router'
 import { useSession } from './data/auth.ts'
+import { Charts } from './pages/node/Charts.tsx'
 import { NodePage } from './pages/node/Node.tsx'
 import { Overview } from './pages/node/Overview.tsx'
 import { Runs } from './pages/node/Runs.tsx'
@@ -34,6 +35,7 @@ export function App() {
         <Route path="/nodes/:node" element={<NodePage />}>
           <Route index element={<Overview />} />
           <Route path="runs" element={<Runs />} />
+          <Route path="charts" element={<Charts />} />
           <Route path="record" element={<NodeRecord />} />
         </Route>
         <Route path="/nodes/:node/runs/:run" element={<RunPage />} />

@@ -32,6 +32,7 @@ function toLine(row: NodeRow): NodeLine {
     id: row.id, client_id: row.client_id, client_name: row.client_name, label: row.label, environment: row.environment,
     host: new URL(row.base_url).host, region: row.region, database: row.database,
     ...nodeState({ ...row, status }), status, seen_at: iso(row.seen_at), tried_at: iso(row.tried_at), switched_off_since: iso(row.switched_off_since),
+    time_zone: null, // Comes with the clients' details
   }
 }
 
@@ -114,7 +115,7 @@ const short = z.string().min(1).max(120)
 const at = z.iso.datetime({ offset: true })
 const viewer = { role: 'viewer' } as const
 
-const RANGES = { '24h': [24, 'hour'], '7d': [7 * 24, 'hour'], '30d': [30 * 24, 'day'] } as const
+const RANGES = { '24h': [24, 'hour'], '7d': [7 * 24, 'day'], '30d': [30 * 24, 'day'] } as const
 
 export function nodeRoutes(ask: NodeClient) {
   const one = z.strictObject({ node: id })
@@ -128,6 +129,7 @@ export function nodeRoutes(ask: NodeClient) {
 
     route('get', '/api/nodes/:node/runs', viewer, z.strictObject({
       node: id, status: RunStatus.optional(), agent: short.optional(), org: short.optional(), reason_code: z.string().regex(/^[a-z_]{1,40}$/).optional(),
+      user: short.optional(), request_id: short.optional(),
       since: at.optional(), until: at.optional(), limit: z.coerce.number().int().min(1).max(100).optional(), cursor: z.string().max(300).optional(),
     }), async ({ db, person }, { node, ...filters }) => {
       const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)])).toString()

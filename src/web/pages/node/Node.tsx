@@ -14,6 +14,7 @@ import { NodeBanners } from './Banners.tsx'
 const TABS = [
   { to: '.', label: 'Overview', end: true },
   { to: 'runs', label: 'Runs', end: false },
+  { to: 'charts', label: 'Charts', end: false },
   { to: 'record', label: 'Record', end: false },
 ]
 

@@ -8,7 +8,7 @@ import { useRun } from '../data/runs.ts'
 import { ActionDialog } from '../ui/ActionDialog.tsx'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, RunBadge } from '../ui/Badge.tsx'
-import { Time } from '../ui/Time.tsx'
+import { ClientTime, Time } from '../ui/Time.tsx'
 import { NodeBanners } from './node/Banners.tsx'
 
 /** Why stopping isn't possible, or null. The server decides again in any case. */
@@ -93,7 +93,7 @@ function Body({ node, run }: { node: NodeLine; run: Run }) {
         ['Model', run.model],
         ['Company', run.org_id],
         ['User', run.user_id],
-        ['Started', <Time at={run.created_at} />],
+        ['Started', <><Time at={run.created_at} /><ClientTime at={run.created_at} zone={node.time_zone} /></>],
         ['Ended', run.ended_at ? <Time at={run.ended_at} /> : 'Not yet'],
         ['Took', run.ended_at ? duration(Date.parse(run.ended_at) - Date.parse(run.created_at)) : '—'],
         ['Cost', usd(run.cost_usd)],

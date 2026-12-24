@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import express from 'express'
 import { z } from 'zod'
 import { actionRoutes } from './actions.ts'
+import { callRoutes } from './call.ts'
 import { authRoutes } from './auth.ts'
 import { ROOT, type Config } from './config.ts'
 import type { Db } from './db.ts'
@@ -34,7 +35,7 @@ const baseRoutes = [
 
 export function allRoutes({ config, db, signInsPerMinute = config.dev ? 300 : 20, client }: AppOptions) {
   const ask = nodeClient({ db, encryptionKey: config.encryptionKey, dev: config.dev, ...client })
-  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask)]
+  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask), ...callRoutes(ask)]
 }
 
 export function createApp(options: AppOptions) {

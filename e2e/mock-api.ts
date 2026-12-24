@@ -1,5 +1,6 @@
 // A small stand-in for Control's own server, as src/shared/api.ts describes it.
 import type { ActionPreview, ActionRequest, ActionResult, RunLine } from '../src/shared/api.ts'
+import { callAnswer } from './call-mock.ts'
 import { makeWorld, owner, type World } from './fixtures.ts'
 
 export interface Reply { status: number; body: unknown }
@@ -44,6 +45,8 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     if (!world.person) return fail(401, 'not_signed_in', 'Sign in first.')
 
     if (key === 'GET /nodes') return ok({ nodes: world.nodes })
+    const call = callAnswer(world, key, q)
+    if (call) return call
     if (key === 'GET /record/check') return ok({ ok: true, lines: world.record.length, broken_at: null })
     if (key === 'GET /record') {
       const before = Number(q.get('before') || Infinity)
@@ -112,8 +115,8 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     }
     const from = Number(q.get('cursor') || 0)
     const limit = Number(q.get('limit') || 25)
-    const found = all.filter((r) => (['status', 'agent', 'reason_code'] as const).every((f) => !q.get(f) || r[f] === q.get(f))
-      && (!q.get('org') || r.org_id === q.get('org')) && (!q.get('since') || r.created_at >= q.get('since')!))
+    const found = all.filter((r) => (['status', 'agent', 'reason_code', 'request_id'] as const).every((f) => !q.get(f) || r[f] === q.get(f))
+      && (!q.get('org') || r.org_id === q.get('org')) && (!q.get('user') || r.user_id === q.get('user')) && (!q.get('until') || r.created_at < q.get('until')!) && (!q.get('since') || r.created_at >= q.get('since')!))
     return ok({ runs: found.slice(from, from + limit).map(short), next: found.length > from + limit ? String(from + limit) : null })
   }
 

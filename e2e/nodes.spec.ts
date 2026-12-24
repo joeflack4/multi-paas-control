@@ -45,7 +45,7 @@ test('a healthy node: refreshed once when old, shows the old answer meanwhile', 
   await expect(page.getByText('Answered 3 min ago')).toBeVisible()
   await expect(page.getByRole('list', { name: 'Services' })).toContainText('assistant')
   await expect(page.getByRole('table', { name: 'Waiting for a person' })).toContainText('refund_order')
-  await expect(page.getByRole('table', { name: 'Latest failed runs' })).toContainText('A tool failed')
+  await expect(page.getByRole('table', { name: 'Failures by reason' })).toContainText('A tool failed')
   release()
   await expect(page.getByText('Answered just now')).toBeVisible()
   await page.getByRole('link', { name: 'Runs', exact: true }).click()
@@ -66,7 +66,7 @@ test('an unhealthy node', async ({ page }) => {
   await serve(page)
   await page.goto('/nodes/pine-dental-main')
   await expect(page.getByText('The model provider does not answer')).toBeVisible()
-  await expect(page.getByRole('table', { name: 'Latest failed runs' }).locator('tbody tr')).toHaveCount(5)
+  await expect(page.getByRole('table', { name: 'Failures by reason' }).locator('tbody tr')).toHaveCount(1)
 })
 
 test('switched off by the client: said so, with since when, and no actions', async ({ page }) => {

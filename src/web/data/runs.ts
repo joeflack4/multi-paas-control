@@ -2,7 +2,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import type { Run, RunLine } from '../../shared/api.ts'
 import { api, query } from './api.ts'
 
-export interface RunFilters { status?: string; agent?: string; org?: string; reason_code?: string; since?: string }
+export interface RunFilters { status?: string; agent?: string; org?: string; reason_code?: string; user?: string; request_id?: string; since?: string; until?: string }
 type Page = { runs: RunLine[]; next: string | null }
 const base = (node: string) => `/nodes/${encodeURIComponent(node)}/runs`
 

@@ -5,7 +5,7 @@ const PAGES: [string, string | ReturnType<typeof run>][] = [
   ['nodes', '/nodes'], ['healthy node', '/nodes/harbor-books-main'], ['unhealthy node', '/nodes/pine-dental-main'], ['switched off', '/nodes/lakeside-legal-main'],
   ['changes off', '/nodes/northwind-repairs-main'], ['paused', '/nodes/tidy-homes-main'], ['unreachable', '/nodes/old-mill-main'],
   ['runs', '/nodes/harbor-books-main/runs'], ['run', run('harbor-books-main')], ['node record', '/nodes/pine-dental-main/record'],
-  ['record', '/record'], ['sign in', 'signin'], ['setup', '/setup#token=x'], ['not found', '/nowhere'],
+  ['record', '/record'], ['charts', '/nodes/harbor-books-main/charts?range=7d'], ['sign in', 'signin'], ['setup', '/setup#token=x'], ['not found', '/nowhere'],
 ]
 
 for (const width of [390, 1280]) {
