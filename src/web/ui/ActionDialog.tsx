@@ -1,0 +1,157 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import type { ActionPreview, ActionRequest, ActionResult } from '../../shared/api.ts'
+import { api, Failure, plainWords } from '../data/api.ts'
+import { passkeyAgain, passkeyWords } from '../data/auth.ts'
+import { queryClient } from '../data/client.ts'
+import { ErrorBox, Notice, Skeleton } from './basics.tsx'
+import { Dialog } from './Dialog.tsx'
+
+type View =
+  | { name: 'loading' }
+  | { name: 'ready'; preview: ActionPreview }
+  | { name: 'broken'; error: unknown } // No preview
+  | { name: 'over'; title: string; words: string } // This preview can't be confirmed any more
+  | { name: 'result'; title: string; result: Pick<ActionResult, 'state' | 'message'> }
+
+const UNSURE = 'Nobody knows whether this happened. Check the node before trying again.'
+
+function reread() {
+  for (const key of ['node', 'nodes', 'runs', 'run', 'record']) void queryClient.invalidateQueries({ queryKey: [key] })
+}
+
+/** The two steps, for every action: show what will happen, then confirm. */
+export function ActionDialog({ action, onClose }: { action: ActionRequest; onClose: () => void }) {
+  const [view, setView] = useState<View>({ name: 'loading' })
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState<null | 'passkey' | 'confirm'>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [changed, setChanged] = useState(false)
+  const [passkeyAsked, setPasskeyAsked] = useState(false)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const asked = useRef(false)
+
+  async function look() {
+    setView({ name: 'loading' })
+    setProblem(null)
+    try {
+      setView({ name: 'ready', preview: await api<ActionPreview>('/actions/preview', { action }) })
+    } catch (error) {
+      setView({ name: 'broken', error })
+    }
+  }
+  useEffect(() => {
+    if (!asked.current) { asked.current = true; void look() }
+  }, [])
+  useEffect(() => {
+    if (view.name === 'ready') field.current?.focus()
+  }, [view.name])
+
+  async function confirm(event: FormEvent, preview: ActionPreview) {
+    event.preventDefault()
+    const why = reason.trim()
+    if (why.length < 3 || why.length > 300) {
+      setProblem('Give a reason of 3 to 300 characters.')
+      field.current?.focus()
+      return
+    }
+    setProblem(null)
+    if (preview.passkey || passkeyAsked) {
+      setBusy('passkey')
+      try {
+        await passkeyAgain()
+      } catch (error) {
+        setProblem(`${passkeyWords(error)} Nothing was done.`)
+        setBusy(null)
+        return
+      }
+    }
+    setBusy('confirm')
+    try {
+      const result = await api<ActionResult>(`/actions/${encodeURIComponent(preview.id)}/confirm`, { reason: why })
+      setView({ name: 'result', title: preview.title, result })
+      reread()
+    } catch (error) {
+      const failure = error instanceof Failure ? error : null
+      if (failure?.code === 'changed') {
+        setChanged(true)
+        reread()
+        await look()
+      } else if (failure?.code === 'passkey_needed') {
+        setPasskeyAsked(true)
+        setProblem('Your passkey is needed for this. Press the button again to use it.')
+      } else if (failure?.code === 'expired') {
+        setView({ name: 'over', title: preview.title, words: 'This offer expired after 5 minutes. Nothing was done.' })
+      } else if (!failure || failure.status === 0 || (failure.status >= 500 && failure.code !== 'unreachable') || failure.code === 'bad_answer') {
+        // The request may have arrived.
+        setView({ name: 'result', title: preview.title, result: { state: 'unsure', message: plainWords(error) } })
+        reread()
+      } else {
+        setView({ name: 'over', title: preview.title, words: `${plainWords(error)} Nothing was done.` })
+      }
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const close = () => { if (!busy) onClose() }
+  const title = view.name === 'ready' ? view.preview.title : view.name === 'over' || view.name === 'result' ? view.title : 'What will happen'
+
+  return (
+    <Dialog title={title} onClose={close}>
+      {view.name === 'loading' ? <><p role="status">Asking the node what would happen…</p><Skeleton rows={3} /></> : null}
+
+      {view.name === 'broken' ? (
+        <>
+          <ErrorBox error={view.error} onRetry={() => void look()} />
+          <div className="buttons"><button type="button" onClick={close}>Close</button></div>
+        </>
+      ) : null}
+
+      {view.name === 'ready' ? (
+        <form onSubmit={(event) => void confirm(event, view.preview)} noValidate>
+          {changed ? <Notice tone="warn">The node changed since you looked. Read this again before you confirm.</Notice> : null}
+          <ul className="effects">{view.preview.effects.map((effect) => <li key={effect}>{effect}</li>)}</ul>
+          {view.preview.before !== null || view.preview.after !== null ? (
+            <dl className="change">
+              <div><dt>Now</dt><dd>{view.preview.before ?? '—'}</dd></div>
+              <div><dt>After</dt><dd>{view.preview.after ?? '—'}</dd></div>
+            </dl>
+          ) : null}
+          {view.preview.warnings.map((warning) => <Notice key={warning} tone="warn"><strong>Warning:</strong> {warning}</Notice>)}
+          <label className="field">
+            <span>Reason <span className="quiet">(3 to 300 characters, goes in the record)</span></span>
+            <textarea ref={field} rows={3} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </label>
+          {view.preview.passkey || passkeyAsked ? <p className="quiet">This is a risky action: your passkey is asked first.</p> : null}
+          {problem ? <p className="problem" role="alert">{problem}</p> : null}
+          <div className="buttons">
+            <button type="button" onClick={close} disabled={!!busy}>Cancel</button>
+            <button type="submit" className="primary" disabled={!!busy}>
+              {busy === 'passkey' ? 'Waiting for your passkey…' : busy === 'confirm' ? 'Working…' : view.preview.title}
+            </button>
+          </div>
+        </form>
+      ) : null}
+
+      {view.name === 'over' ? (
+        <>
+          <Notice tone="warn">{view.words}</Notice>
+          <div className="buttons">
+            <button type="button" onClick={close}>Close</button>
+            <button type="button" className="primary" onClick={() => void look()}>Look again</button>
+          </div>
+        </>
+      ) : null}
+
+      {view.name === 'result' ? (
+        <>
+          <Notice tone={view.result.state === 'done' ? 'good' : view.result.state === 'refused' ? 'bad' : 'warn'}>
+            <p><strong>{view.result.state === 'done' ? 'Done.' : view.result.state === 'refused' ? 'Refused. Nothing was done.' : UNSURE}</strong></p>
+            <p>{view.result.message}</p>
+          </Notice>
+          <div className="buttons"><button type="button" className="primary" onClick={close} autoFocus>Close</button></div>
+        </>
+      ) : null}
+    </Dialog>
+  )
+}

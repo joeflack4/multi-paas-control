@@ -1,0 +1,104 @@
+import { useEffect, useRef } from 'react'
+import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
+import type { NodeLine } from '../../../shared/api.ts'
+import { sentence, whole } from '../../data/format.ts'
+import { useNode, useRefresh } from '../../data/nodes.ts'
+import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
+import { Badge, StateBadge } from '../../ui/Badge.tsx'
+import { Cost } from '../../ui/Cost.tsx'
+import { Time } from '../../ui/Time.tsx'
+import { ConnectionWords } from '../Nodes.tsx'
+import { NodeBanners } from './Banners.tsx'
+
+// A new tab is a line here and a route in app.tsx.
+const TABS = [
+  { to: '.', label: 'Overview', end: true },
+  { to: 'runs', label: 'Runs', end: false },
+  { to: 'record', label: 'Record', end: false },
+]
+
+export const useNodeContext = () => useOutletContext<NodeLine>()
+
+function Top({ node }: { node: NodeLine }) {
+  const refresh = useRefresh(node.id)
+  const status = node.state === 'switched_off' ? null : node.status
+  const asked = useRef<string | null>(null)
+
+  // Once when opened, if the answer is older than a minute. The old answer stays meanwhile.
+  useEffect(() => {
+    if (asked.current === node.id) return
+    asked.current = node.id
+    const last = Math.max(Date.parse(node.seen_at ?? '') || 0, Date.parse(node.tried_at ?? '') || 0)
+    if (Date.now() - last > 60_000) refresh.check()
+  }, [node.id])
+
+  return (
+    <section className="top" aria-label="State of the node">
+      <div className="statusline">
+        <StateBadge state={node.state} />
+        {node.why ? <span>{node.why}</span> : null}
+        <span className="age">
+          <span>{node.seen_at ? <>Answered <Time at={node.seen_at} /></> : 'Never answered'}</span>
+          <button type="button" onClick={refresh.check} disabled={refresh.asking}>Check now</button>
+        </span>
+      </div>
+      {/* Always here, so that asking moves nothing. */}
+      <p className="asking" role="status">{refresh.asking ? 'Asking the node… it may be waking up' : ''}</p>
+      {refresh.error ? <ErrorBox error={refresh.error} onRetry={refresh.check} title="Check failed." /> : null}
+      <NodeBanners node={node} />
+      {status ? (
+        <>
+          <ul className="services" aria-label="Services">
+            {status.services.map((service) => (
+              <li key={service.name}>
+                <span><strong>{service.name}</strong> <span className="quiet">{service.kind}</span></span>
+                <Badge tone={service.health === 'healthy' ? 'good' : service.health === 'unhealthy' ? 'bad' : 'off'}
+                  icon={service.health === 'healthy' ? 'check' : service.health === 'unhealthy' ? 'cross' : 'question'}>
+                  {sentence(service.health)}
+                </Badge>
+                {service.detail ? <span className="sub">{service.detail}</span> : null}
+              </li>
+            ))}
+          </ul>
+          <Facts items={[
+            ['Cost today', <Cost used={status.today.usd} limit={status.today.usd_limit} />],
+            ['Failed, 24 h', `${whole(status.counts.failed_24h)} of ${whole(status.counts.runs_24h)}`],
+            ['Waiting for a person', <>{status.counts.waiting}{status.counts.oldest_waiting_at ? <span className="sub">oldest from <Time at={status.counts.oldest_waiting_at} /></span> : null}</>],
+            ['Running', status.counts.running],
+            ['Connection', <ConnectionWords node={node} />],
+            ['Version', <>{status.version}{status.deployed_at ? <span className="sub">deployed <Time at={status.deployed_at} /></span> : null}</>],
+            ['Model', status.model],
+            ['Database', node.database],
+          ]} />
+        </>
+      ) : null}
+    </section>
+  )
+}
+
+export function NodePage() {
+  const { node: id = '' } = useParams()
+  const node = useNode(id)
+  return (
+    <>
+      <p className="crumbs"><Link to="/nodes">Nodes</Link> /</p>
+      {node.data ? (
+        <>
+          <div className="head">
+            <h1>{node.data.client_name}</h1>
+            <p className="quiet">
+              {node.data.label} · {node.data.environment} · {node.data.host}{node.data.region ? `, ${node.data.region}` : ''}
+            </p>
+          </div>
+          <Top key={id} node={node.data} />
+          <nav className="tabs" aria-label="Parts of this node">
+            {TABS.map((tab) => <NavLink key={tab.to} to={tab.to} end={tab.end}>{tab.label}</NavLink>)}
+          </nav>
+          <Outlet context={node.data} />
+        </>
+      ) : null}
+      {node.isPending ? <Skeleton rows={6} /> : null}
+      {node.error ? <ErrorBox error={node.error} onRetry={() => void node.refetch()} /> : null}
+    </>
+  )
+}
