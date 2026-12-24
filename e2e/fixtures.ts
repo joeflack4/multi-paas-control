@@ -31,8 +31,8 @@ export function makeWorld(now = Date.now()): World {
 
   const node = (id: string, client: string, extra: Partial<NodeLine>): NodeLine => ({
     id, client_id: id.replace(/-[a-z]+$/, ''), client_name: client, label: id.endsWith('-test') ? 'Test' : 'Main',
-    environment: id.endsWith('-test') ? 'test' : 'production', host: 'Cloud Run', region: 'us-central1', database: 'Postgres',
-    state: 'healthy', why: null, status: status(id), seen_at: at(3), tried_at: at(3), switched_off_since: null, time_zone: null, ...extra,
+    environment: id.endsWith('-test') ? 'test' : 'production', host: 'Cloud Run', region: 'us-central1', database: 'Postgres', time_zone: null,
+    state: 'healthy', why: null, status: status(id), seen_at: at(3), tried_at: at(3), switched_off_since: null, ...extra,
   })
 
   const nodes: NodeLine[] = [

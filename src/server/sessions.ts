@@ -18,7 +18,8 @@ function cookie(req: Request, config: Config) {
   }
 }
 
-export interface SessionRow { hash: string }
+/** `view`: the client of the call view, or null. */
+export interface SessionRow { hash: string; view: string | null }
 
 /** The person as they are now: a role that was taken away counts at once.
  * What an open page asks by itself doesn't renew the session, so it goes idle when nobody is there. */
@@ -26,19 +27,26 @@ export async function findSession(db: Db, config: Config, req: Request): Promise
   const token = cookie(req, config)
   if (!token) return null
   const auto = req.method === 'GET' && req.get('x-control-auto') === '1'
-  const { rows: [person] } = await db.query<Person>(
+  const { rows: [row] } = await db.query<Person & { view: string | null }>(
     `UPDATE sessions s SET last_used_at = CASE WHEN $2 THEN s.last_used_at ELSE now() END FROM people p
      WHERE s.token_hash = $1 AND p.id = s.person_id AND p.disabled_at IS NULL
        AND s.created_at > now() - interval '12 hours' AND s.last_used_at > now() - interval '30 minutes'
-     RETURNING p.id, p.name, p.role, p.may_read_text, p.may_decide`, [sha256(token), auto])
-  return person ? { person, session: { hash: sha256(token) } } : null
+     RETURNING p.id, p.name, p.role, p.may_read_text, p.may_decide, s.call_view_client_id AS view`, [sha256(token), auto])
+  if (!row) return null
+  const { view, ...person } = row
+  return { person, session: { hash: sha256(token), view } }
 }
 
-export async function startSession(db: Client, config: Config, res: Response, personId: string) {
+/** A session that ran out in the call view, which may be in the middle of a shared screen, gives the view to the next one. */
+export async function startSession(db: Client, config: Config, res: Response, personId: string, view: string | null = null) {
+  const { rows: [ran] } = await db.query<{ view: string }>(
+    `SELECT call_view_client_id AS view FROM sessions WHERE person_id = $1 AND call_view_client_id IS NOT NULL
+       AND (created_at < now() - interval '12 hours' OR last_used_at < now() - interval '30 minutes') ORDER BY last_used_at DESC LIMIT 1`, [personId])
   await db.query(`DELETE FROM sessions WHERE created_at < now() - interval '12 hours' OR last_used_at < now() - interval '30 minutes'`)
   const token = newToken()
-  await db.query('INSERT INTO sessions (token_hash, person_id) VALUES ($1, $2)', [sha256(token), personId])
+  await db.query('INSERT INTO sessions (token_hash, person_id, call_view_client_id) VALUES ($1, $2, $3)', [sha256(token), personId, view ?? ran?.view ?? null])
   res.cookie(cookieName(config), token, { ...cookieOptions(config), maxAge: 12 * 3600_000 })
+  return view ?? ran?.view ?? null
 }
 
 export async function endSession(db: Client, config: Config, res: Response, hash: string) {

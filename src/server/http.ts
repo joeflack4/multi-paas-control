@@ -2,6 +2,7 @@ import type { Express, NextFunction, Request, RequestHandler, Response } from 'e
 import type { z } from 'zod'
 import type { ApiError, Code, Person } from '../shared/api.ts'
 import { network } from './addresses.ts'
+import { checkCallView } from './call-view.ts'
 import type { Config } from './config.ts'
 import type { Client, Db } from './db.ts'
 import { addLine, type NewLine } from './record.ts'
@@ -26,7 +27,9 @@ function notes(db: Db): Note {
   }
 }
 
-export interface Context { config: Config; db: Db; req: Request; res: Response; person: Person | null; session: SessionRow | null; ip: string; note: Note }
+export interface Context { config: Config; db: Db; req: Request; res: Response; person: Person | null; session: SessionRow | null; ip: string; note: Note
+  /** The client of the call view, if this session is in it. A route that lists things of many clients narrows to it. */
+  only: string | null }
 type SignedIn = Context & { person: Person; session: SessionRow }
 
 export interface Route {
@@ -76,7 +79,9 @@ export function mount(app: Express, routes: Route[], config: Config, db: Db) {
       if (!parsed.success) {
         throw new Refused(422, 'invalid', 'Something is missing or wrong', [...new Set(parsed.error.issues.map((i) => i.path.join('.')).filter(Boolean))])
       }
-      const ctx: Context = { config, db, req, res, person, session: found?.session ?? null, ip: req.ip ?? '', note }
+      const only = found?.session.view ?? null
+      if (only && rule !== 'anyone') await checkCallView(db, only, method, path, parsed.data as Record<string, unknown>)
+      const ctx: Context = { config, db, req, res, person, session: found?.session ?? null, ip: req.ip ?? '', note, only }
       res.json(await run(ctx, parsed.data as Record<string, unknown>))
     })
   }

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { ActionRequest, FailureGroup, Faults, Overview, Part, Person, Summary, TimelineLine, WaitingRun } from '../shared/api.ts'
 import { Agents, Changes, Check, Limits, Metrics, Runs, type Change, type RunLine } from '../shared/node-protocol.ts'
 import type { Db } from './db.ts'
+import { noteOnCall } from './calls.ts'
 import { findFaults, type Gathered } from './faults.ts'
 import { Refused, route } from './http.ts'
 import type { NodeClient } from './node-client.ts'
@@ -96,6 +97,7 @@ export function callRoutes(ask: NodeClient) {
 
     route('post', '/api/nodes/:node/faults', { role: 'viewer' }, one, async ({ db, person }, input): Promise<Faults> => {
       const node = await getNode(db, input.node)
+      await noteOnCall(db, person, node, 'Ran “Find the fault”')
       const now = Date.now()
       const status = await readStatus(db, ask, node, person)
       const empty: Gathered = { status, check: null, agents: null, limits: null, failures: null, waiting: null, changes: null, unusual: null, usualRuns: null }

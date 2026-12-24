@@ -5,9 +5,11 @@ import { z } from 'zod'
 import { actionRoutes } from './actions.ts'
 import { callRoutes } from './call.ts'
 import { authRoutes } from './auth.ts'
+import { callHistoryRoutes } from './calls.ts'
+import { clientRoutes } from './clients.ts'
 import { ROOT, type Config } from './config.ts'
 import type { Db } from './db.ts'
-import { mount, onError, route, sameSite } from './http.ts'
+import { mount, onError, Refused, route, sameSite } from './http.ts'
 import { nodeClient, type NodeClientOptions } from './node-client.ts'
 import { nodeRoutes } from './nodes.ts'
 import { checkRecord, readLines } from './record.ts'
@@ -29,13 +31,16 @@ const baseRoutes = [
   }),
   route('get', '/api/record', { role: 'viewer' }, z.strictObject({
     node: text.optional(), client: text.optional(), person: text.optional(), kind: text.optional(), before: id.optional(), limit: z.coerce.number().int().min(1).max(200).default(50),
-  }), ({ db }, filter) => readLines(db, filter)),
+  }), ({ db, only }, filter) => {
+    if (only && filter.client && filter.client !== only) throw new Refused(404, 'not_found', 'There is no such client')
+    return readLines(db, only ? { ...filter, client: only } : filter)
+  }),
   route('get', '/api/record/check', { role: 'viewer' }, z.strictObject({}), ({ db }) => checkRecord(db)),
 ]
 
 export function allRoutes({ config, db, signInsPerMinute = config.dev ? 300 : 20, client }: AppOptions) {
   const ask = nodeClient({ db, encryptionKey: config.encryptionKey, dev: config.dev, ...client })
-  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask), ...callRoutes(ask)]
+  return [...baseRoutes, ...authRoutes(signInsPerMinute), ...nodeRoutes(ask), ...actionRoutes(ask), ...callRoutes(ask), ...clientRoutes(), ...callHistoryRoutes()]
 }
 
 export function createApp(options: AppOptions) {

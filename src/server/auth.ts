@@ -54,9 +54,10 @@ async function openLink(db: Client, hash: string) {
   return link
 }
 
-async function session(db: Db, config: Context['config'], personId?: string): Promise<Session> {
+async function session(db: Db, config: Context['config'], personId?: string, view?: string | null): Promise<Session> {
   const { rows: [person] } = await db.query('SELECT id, name, role, may_read_text, may_decide FROM people WHERE id = $1', [personId])
-  return { person: person ?? null, setup: !person && (await nobody(db)), demo: config.dev }
+  const { rows: [client] } = await db.query<{ client_id: string; client_name: string }>('SELECT id AS client_id, name AS client_name FROM clients WHERE id = $1', [person ? view : null])
+  return { person: person ?? null, setup: !person && (await nobody(db)), demo: config.dev, ...(client ? { call_view: client } : {}) }
 }
 
 /** Checks the answer of a passkey that signs in, or that is asked again. */
@@ -90,7 +91,7 @@ async function checkPasskey(ctx: Context, response: z.output<typeof Assertion>, 
 export function authRoutes(perMinute: number) {
   const limit = limiter(perMinute)
   return [
-    route('get', '/api/session', 'anyone', nothing, async ({ db, config, person }) => session(db, config, person?.id)),
+    route('get', '/api/session', 'anyone', nothing, async ({ db, config, person, only }) => session(db, config, person?.id, only)),
 
     route('post', '/api/auth/register/options', 'anyone', z.strictObject({ token, name: line(120).optional() }), async ({ db, config, ip }, input) => {
       limit(ip)
@@ -143,14 +144,15 @@ export function authRoutes(perMinute: number) {
       const { db, config, ip, res } = ctx
       limit(ip)
       const { person } = await checkPasskey(ctx, input.response, 'login', '')
-      await tx(db, async (client) => {
+      // Signing in again in the call view doesn't end it
+      const view = await tx(db, async (client) => {
         // Whoever revokes it now waits for this, and then ends the new session too
         if (!(await client.query('SELECT 1 FROM passkeys WHERE id = $1 AND revoked_at IS NULL FOR SHARE', [input.response.id])).rowCount) throw badPasskey()
         if (ctx.session) await endSession(client, config, res, ctx.session.hash)
         await addLine(client, { person, kind: 'auth.login', what: 'Signed in', outcome: 'ok' })
-        await startSession(client, config, res, person.id)
+        return startSession(client, config, res, person.id, ctx.session?.view)
       })
-      return session(db, config, person.id)
+      return session(db, config, person.id, view)
     }),
 
     route('post', '/api/auth/again/options', { role: 'viewer' }, z.strictObject({ for: PasskeyFor }), async ({ db, config, ip, person, session }, input) => {

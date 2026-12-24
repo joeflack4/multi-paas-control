@@ -12,11 +12,11 @@ export const ROLE_ORDER: Role[] = ['viewer', 'helper', 'owner']
  * A confirm whose request was sent and got no clear answer is never an error: it's an ActionResult with `unsure`.
  */
 export const Code = z.enum(['signed_out', 'not_allowed', 'passkey_needed', 'not_found', 'unsupported', 'changed', 'expired', 'switched_off',
-  'changes_off', 'text_off', 'decisions_off', 'invalid', 'too_many', 'unreachable', 'bad_answer', 'failed'])
+  'changes_off', 'text_off', 'decisions_off', 'call_view', 'invalid', 'too_many', 'unreachable', 'bad_answer', 'failed'])
 export interface ApiError { error: string; code: z.infer<typeof Code>; fields?: string[] }
 
 /** GET /api/session. `setup`: nobody has an account yet, so a one-time setup link is needed. */
-export interface Session { person: Person | null; setup: boolean; demo: boolean }
+export interface Session { person: Person | null; setup: boolean; demo: boolean; call_view?: CallView | null }
 export interface Person { id: string; name: string; role: Role; may_read_text: boolean; may_decide: boolean }
 // Every request that isn't a GET sends the header `X-Control: 1`.
 // POST /api/auth/register/options  {token, name?}  -> WebAuthn options    POST /api/auth/register/verify  {token, response} -> Session
@@ -38,6 +38,7 @@ export type PasskeyFor = z.infer<typeof PasskeyFor>
 export type NodeState = 'healthy' | 'attention' | 'unhealthy' | 'unreachable' | 'switched_off' | 'unknown'
 export interface NodeLine {
   id: string; client_id: string; client_name: string; label: string
+  time_zone: string | null // The client's, such as Europe/Dublin
   environment: 'production' | 'test'; host: string; region: string | null; database: string
   state: NodeState; why: string | null // One short line, such as "3 of 8 runs failed since 10:05"
   status: Status | null // The last answer, also while it can't be reached. Null if never asked, or switched off by the client
@@ -125,3 +126,44 @@ export interface Finding {
 export interface Faults { findings: Finding[]; checked_at: string; not_checked: string[] }
 /** POST /api/nodes/:node/summary {} -> Summary. Made from counts and codes only. Helpers and owners. Is in the record. */
 export interface Summary { text: string; made_at: string }
+
+// ---- Clients, calls and the call view ----
+
+/** While on, the server gives this session nothing of any other client. */
+export interface CallView { client_id: string; client_name: string }
+export type ClientState = 'trial' | 'active' | 'paused' | 'ended'
+export type ProblemState = 'open' | 'waiting' | 'solved' // waiting: for the client
+
+export interface ClientInfo {
+  id: string; name: string; plan: string; state: ClientState
+  time_zone: string | null; app_url: string | null; dashboard_url: string | null
+}
+export interface ClientLine extends ClientInfo { open_problems: number; nodes: NodeLine[] }
+export interface Contact { id: string; name: string; role: string; email: string; phone: string; reach: string }
+export interface Note { id: string; body: string; person: string; created_at: string; changed_at: string | null }
+export interface Problem {
+  id: string; client_id: string; client_name: string; title: string; state: ProblemState
+  since: string; solved_at: string | null; node_id: string | null; node_label: string | null
+}
+export interface Call {
+  id: string; client_id: string; client_name: string; node_id: string | null; person: string
+  started_at: string; ended_at: string | null; notes: string; outcome: string | null; left_to_do: string
+  done: RecordLine[] // What the person did for this client during the call, oldest first. From the record
+}
+export interface ClientDetail { client: ClientInfo; contacts: Contact[]; notes: Note[]; problems: Problem[]; nodes: NodeLine[]; calls: Call[] }
+export interface Home {
+  problems: Problem[] // Not solved, oldest first
+  nodes: NodeLine[] // Not healthy. Runs that wait for a person are in their last answers
+  waiting: NodeLine[] // With runs that wait for a person, as last answered
+  calls: Call[] // Started in the last 7 days, newest first
+}
+// GET  /api/home -> Home                                   Never asks a node
+// GET  /api/clients -> {clients: ClientLine[]}             GET /api/clients/:client -> ClientDetail
+// Owner: POST /api/clients {name, ...} -> {id}             POST /api/clients/:client {name, plan, state, time_zone, app_url, dashboard_url}
+// Owner: POST /api/clients/:client/contacts {name, role, email, phone, reach}, .../contacts/:contact (same), .../contacts/:contact/remove
+// Helper: POST /api/clients/:client/notes {body}, .../notes/:note {body}, .../notes/:note/remove
+// Helper: POST /api/clients/:client/problems {title, state, node_id}, .../problems/:problem (same)
+// Helper: POST /api/clients/:client/calls {node_id?, call_view?}            One call at a time for each person, else 409 `changed`
+// GET  /api/calls/current -> {call: Call | null}           Helper: POST /api/calls/current/notes {call_id, notes}
+// Helper: POST /api/calls/current/end {call_id, notes, outcome, left_to_do, add_problem}
+// POST /api/clients/:client/call-view {}                   POST /api/call-view/leave {}. In the view, anything not about its client is 404 or 403 `call_view`
