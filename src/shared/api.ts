@@ -38,7 +38,6 @@ export type PasskeyFor = z.infer<typeof PasskeyFor>
 export type NodeState = 'healthy' | 'attention' | 'unhealthy' | 'unreachable' | 'switched_off' | 'unknown'
 export interface NodeLine {
   id: string; client_id: string; client_name: string; label: string
-  time_zone: string | null // The client's, such as Europe/Dublin
   environment: 'production' | 'test'; host: string; region: string | null; database: string
   state: NodeState; why: string | null // One short line, such as "3 of 8 runs failed since 10:05"
   status: Status | null // The last answer, also while it can't be reached. Null if never asked, or switched off by the client
