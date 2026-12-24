@@ -7,7 +7,7 @@ export const useHome = () => useQuery({ queryKey: ['home'], queryFn: () => api<H
 export const useClients = () => useQuery({ queryKey: ['clients'], queryFn: async () => (await api<{ clients: ClientLine[] }>('/clients')).clients, staleTime: 0 })
 export const useClient = (id: string) => useQuery({ queryKey: ['client', id], queryFn: () => api<ClientDetail>(`/clients/${encodeURIComponent(id)}`), staleTime: 0 })
 export const useCurrentCall = () =>
-  useQuery({ queryKey: ['call'], queryFn: async () => (await api<{ call: Call | null }>('/calls/current')).call, staleTime: 0, refetchInterval: 30_000 })
+  useQuery({ queryKey: ['call'], queryFn: async () => (await api<{ call: Call | null }>('/calls/current')).call, staleTime: 0 })
 
 /** A write, and then what may have changed is read again. */
 export async function save<T>(path: string, body: unknown): Promise<T> {
