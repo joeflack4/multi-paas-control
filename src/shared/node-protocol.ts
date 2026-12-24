@@ -1,0 +1,136 @@
+/** What Control and a node say to each other. The words are in docs/node-protocol.md. */
+import { z } from 'zod'
+
+export const PROTOCOL = 1
+export const PASS_SECONDS = 60
+
+const at = z.iso.datetime({ offset: true })
+const count = z.number().int().nonnegative()
+const usd = z.number().nonnegative()
+const name = z.string().min(1).max(120)
+const words = z.string().max(500)
+
+export const RunStatus = z.enum(['running', 'waiting_for_approval', 'done', 'failed', 'stopped'])
+export const ReasonCode = z.enum([
+  'cost_limit_run', 'cost_limit_day', 'cost_limit_company', 'too_many_steps', 'model_unreachable', 'model_error',
+  'tool_failed', 'tool_unsure', 'check_failed', 'cut_off', 'stopped_by_person', 'refused', 'other',
+]).catch('other')
+export const ToolMode = z.enum(['on', 'ask', 'off'])
+export const ConnectionMode = z.enum(['full', 'read', 'off'])
+export const Health = z.enum(['healthy', 'unhealthy', 'unknown'])
+export const Can = z.enum(['agents', 'limits', 'runs', 'metrics', 'changes', 'check', 'text', 'stop', 'decide', 'retry', 'pause', 'tools', 'set_limits', 'events'])
+
+export const Connection = z.object({ mode: ConnectionMode, text: z.boolean(), since: at.nullable(), by: name.nullable() })
+
+export const Pause = z.object({ agent: name.nullable(), since: at, by: name, reason: words.nullable() })
+
+export const LimitName = z.enum(['model_calls_per_run', 'usd_per_run', 'usd_per_day', 'usd_per_day_per_company', 'runs_per_minute'])
+/** `value` holds now. `file_value` is what the node was deployed with. Control can't go above `ceiling`. */
+export const Limit = z.object({ name: LimitName, value: z.number(), file_value: z.number(), ceiling: z.number(), used: z.number().nullable() })
+
+export const Status = z.object({
+  protocol: z.number().int(), node: name, version: name, commit: z.string().max(64).nullable(),
+  started_at: at, deployed_at: at.nullable(), now: at,
+  services: z.array(z.object({ name, kind: name, health: Health, detail: words.nullable() })).min(1).max(20),
+  connection: Connection,
+  can: z.array(z.string().max(40)).max(60),
+  pauses: z.array(Pause).max(100),
+  counts: z.object({ running: count, waiting: count, runs_24h: count, failed_24h: count, oldest_waiting_at: at.nullable() }),
+  today: z.object({ usd, usd_limit: usd }),
+  model: name,
+})
+
+export const RunLine = z.object({
+  id: z.string().regex(/^[0-9a-f]{32}$/), org_id: name, user_id: name, agent: name, agent_version: name, model: name,
+  status: RunStatus, reason_code: ReasonCode.nullable(), outcome: name.nullable(), confirmed: z.boolean().nullable(),
+  waiting_for: name.nullable(), // The tool that a person has to decide about
+  model_calls: count, tokens_in: count, tokens_out: count, cost_usd: usd, created_at: at, updated_at: at, ended_at: at.nullable(),
+})
+export const Runs = z.object({ runs: z.array(RunLine).max(100), next: z.string().max(300).nullable() })
+
+/** Steps without text. `*_chars` tell how long the left-out text is. */
+export const Step = z.object({
+  n: count, at, kind: z.enum(['scope', 'model', 'tool', 'approval', 'finish', 'other']).catch('other'),
+  tool: name.nullable(), rule: words.nullable(), refused: z.boolean().nullable(), approved: z.boolean().nullable(), by: name.nullable(),
+  outcome: name.nullable(), tokens_in: count.nullable(), tokens_out: count.nullable(), cost_usd: usd.nullable(), ms: count.nullable(),
+  arguments_chars: count.nullable(), result_chars: count.nullable(), text_chars: count.nullable(), error: z.boolean().nullable(),
+})
+export const Run = RunLine.extend({
+  request_id: name, message_chars: count, answer_chars: count.nullable(), tools: z.record(z.string(), z.enum(['ask', 'off'])),
+  approval: z.object({ id: name, tool: name, title: name, arguments_chars: count, evidence: z.array(z.object({ ok: z.boolean() })) }).nullable(),
+  steps: z.array(Step).max(500),
+  /** May it be retried? If not, why. The node decides again when asked. */
+  retry: z.object({ ok: z.boolean(), why: words.nullable() }),
+})
+
+export const RunText = z.object({
+  id: z.string(), message: z.string(), answer: z.string().nullable(), reason: z.string().nullable(),
+  approval: z.object({ arguments: z.unknown(), evidence: z.array(z.object({ check: z.string(), ok: z.boolean(), detail: z.string() })) }).nullable(),
+  steps: z.array(z.object({ n: count, text: z.string().nullable(), arguments: z.unknown().nullable(), result: z.unknown().nullable() })).max(500),
+})
+
+export const Agents = z.object({
+  agents: z.array(z.object({
+    name, version: name, paused: z.boolean(),
+    tools: z.array(z.object({ name, title: name, changes: z.boolean(), file_mode: ToolMode, mode: ToolMode })).max(200),
+  })).max(100),
+})
+export const Limits = z.object({ limits: z.array(Limit).max(50) })
+
+export const Metrics = z.object({
+  bucket: z.enum(['hour', 'day']),
+  points: z.array(z.object({
+    at, done: count, failed: count, stopped: count, refused: count, cost_usd: usd, tokens_in: count, tokens_out: count,
+    seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count,
+  })).max(800),
+})
+
+export const Change = z.object({
+  id: name, at, kind: z.enum(['started', 'version', 'limit', 'tool', 'pause', 'resume', 'connection', 'run', 'text', 'other']).catch('other'),
+  by: name, what: words, before: words.nullable(), after: words.nullable(), reason: words.nullable(),
+})
+export const Changes = z.object({ changes: z.array(Change).max(200) })
+
+export const Check = z.object({
+  checks: z.array(z.object({ name, ok: z.boolean().nullable(), detail: words, ms: count.nullable() })).max(50),
+})
+
+const actionId = z.string().regex(/^[0-9a-f]{32}$/)
+export const Bodies = {
+  stop: z.strictObject({ action_id: actionId }),
+  decide: z.strictObject({ action_id: actionId, approval_id: name, approve: z.boolean() }),
+  retry: z.strictObject({ action_id: actionId }),
+  pause: z.strictObject({ action_id: actionId, agent: name.nullable() }),
+  tool: z.strictObject({ action_id: actionId, mode: z.enum(['ask', 'off']).nullable(), expected: ToolMode }),
+  limit: z.strictObject({ action_id: actionId, value: z.number().positive().nullable(), expected: z.number() }),
+}
+export const Done = z.object({ ok: z.literal(true), action_id: actionId, result: z.record(z.string(), z.unknown()) })
+
+export const ErrorCode = z.enum([
+  'wrong_pass', 'switched_off', 'changes_off', 'text_off', 'not_found', 'unsupported', 'changed', 'maybe_done',
+  'looser', 'above_ceiling', 'invalid', 'too_many',
+])
+export const NodeError = z.object({ error: words, code: z.string().max(40), since: at.nullish() })
+
+export const EventType = z.enum(['started', 'run_failed', 'run_waiting', 'limit_near', 'limit_reached', 'service_unhealthy', 'service_healthy', 'connection_changed', 'changed'])
+export const NodeEvents = z.strictObject({
+  events: z.array(z.strictObject({
+    id: z.string().regex(/^[0-9a-f]{32}$/), at, type: EventType,
+    data: z.record(z.string().max(40), z.union([z.string().max(500), z.number(), z.boolean(), z.null()])),
+  })).min(1).max(100),
+})
+
+export type Status = z.infer<typeof Status>
+export type RunLine = z.infer<typeof RunLine>
+export type Runs = z.infer<typeof Runs>
+export type Run = z.infer<typeof Run>
+export type RunText = z.infer<typeof RunText>
+export type Agents = z.infer<typeof Agents>
+export type Limits = z.infer<typeof Limits>
+export type LimitName = z.infer<typeof LimitName>
+export type Metrics = z.infer<typeof Metrics>
+export type Change = z.infer<typeof Change>
+export type Changes = z.infer<typeof Changes>
+export type Check = z.infer<typeof Check>
+export type NodeEvents = z.infer<typeof NodeEvents>
+export type ReasonCode = z.infer<typeof ReasonCode>

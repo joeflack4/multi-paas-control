@@ -1,0 +1,126 @@
+# How Control talks to a node
+
+**Status: proposal 1, 2026-12-23.** The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
+
+Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signature cases that both sides run: [`contract/control-passes.json`](../contract/control-passes.json).
+
+## Rules
+
+1. Control asks the node over HTTPS, under `/control/v1/`. The node may send events to Control.
+2. Each node has its own keys. One leaked key opens one node.
+3. Every request names the person behind it. The node writes down each change and each look at text, with that name.
+4. **The client can switch it off at the node.** No request from Control can switch it on, and there is no address for it.
+5. Control can never make a tool looser than the agents file, or raise a limit above the ceiling set at the node.
+6. No message text in any answer or event, except from the one address that is for it.
+7. Unknown fields in an answer are ignored. Unknown fields in a request body are refused.
+
+## Keys
+
+- **Control to node:** an Ed25519 key pair for each node. Control keeps the private half. The node has only the public half, in a setting, as a list so that keys can be changed without a gap: `AGENTS_CONTROL_PUBLIC_KEYS` = `{"<kid>": "<base64url of 32 bytes>"}`.
+- **Node to Control (events):** another pair, the other way round. The node keeps the private half.
+- No list set means no connection: every `/control/` address answers 404.
+
+## The pass
+
+`Authorization: Bearer <JWT>`, `alg` is `EdDSA`, header has `kid`.
+
+| Claim | Value |
+|---|---|
+| `iss` | `multipaas-control` |
+| `aud` | The node's id, such as `acme-main` |
+| `sub`, `name` | The person: a lasting id, and the name to show |
+| `iat`, `exp` | `exp` is at most 60 seconds after `iat` |
+| `jti` | Random, 32 hex characters |
+| `use` | `read`, `text` or `change` |
+| `method`, `path` | Exactly as sent. `path` includes the query, such as `/control/v1/runs?status=failed` |
+| `body_sha256` | SHA-256 of the body as sent, in hex. Of nothing, if there is no body |
+| `reason` | Why, 3 to 300 characters. Needed for `text` and `change` |
+
+**The node checks,** in this order, and answers 401 with `wrong_pass` if any fails, without saying which:
+1. `kid` is known, the signature is right, `alg` is `EdDSA`
+2. `iss`, `aud`, `exp` (no leeway), `iat` at most 30 seconds ahead, `exp - iat` at most 60
+3. `method`, `path` and `body_sha256` match the request
+4. `use` is the one that the address needs, and `reason` is there if needed
+5. `jti` wasn't used before. Needed for `text` and `change`
+
+Then it checks what the client allows (403).
+
+## What the client allows
+
+Set at the node by the client: `connection` is `full`, `read` or `off`, and `text` is `true` or `false`. Default for a new node: `full`, and `text` is `false`.
+
+| State | Answer |
+|---|---|
+| `off` | Every address: 403 `switched_off`, with `since`. Nothing else is told |
+| `read` | Changes: 403 `changes_off` |
+| `text: false` | Text: 403 `text_off` |
+
+## Errors
+
+`{"error": "words for a person", "code": "..."}`
+
+| Status | `code` | |
+|---|---|---|
+| 401 | `wrong_pass` | |
+| 403 | `switched_off`, `changes_off`, `text_off` | The client's choice |
+| 404 | `not_found` | |
+| 404 | `unsupported` | This node's version doesn't have it. Control hides the button |
+| 409 | `changed` | The state isn't what `expected` said |
+| 409 | `maybe_done` | A retry could repeat a change |
+| 422 | `looser`, `above_ceiling`, `invalid` | |
+| 429 | `too_many` | |
+
+## Read (`use: read`)
+
+| Address | Gives |
+|---|---|
+| `GET /status` | Everything for the list and the top of the page, in one answer: version, services with health, connection, `can` (what this version supports), pauses, counts, cost today and limits |
+| `GET /agents` | Agents, versions, pauses, and each tool with `file_mode` and `mode` (what holds now) |
+| `GET /limits` | Each limit: `value`, `file_value`, `ceiling`, and use now |
+| `GET /runs` | Short lines, newest first. Filters: `status`, `agent`, `org`, `reason_code`, `since`, `until`, `limit` (100 at most), `cursor` |
+| `GET /runs/{id}` | One run with its steps, **without text** |
+| `GET /metrics?from&to&bucket=hour\|day` | Runs by status, cost, tokens, time taken, tool failures |
+| `GET /changes` | What changed at the node, newest first: started, version, limits, tools, pauses, connection. With who |
+| `GET /check` | The node tests itself: database, model provider (without a paid call), the app's tools address, clock |
+
+**Without text** means: `message`, `answer`, the model's words, tool arguments and results, evidence details, and free text in `reason` are left out. In their place is their length, such as `"message_chars": 212`. What stays: ids, tool names, statuses, rules, times, tokens, cost and `reason_code`.
+
+`reason_code` groups failures: `cost_limit_run`, `cost_limit_day`, `cost_limit_company`, `too_many_steps`, `model_unreachable`, `model_error`, `tool_failed`, `tool_unsure`, `check_failed`, `cut_off`, `stopped_by_person`, `refused`, `other`.
+
+## Text (`use: text`)
+
+`POST /runs/{id}/text`, body `{}`: the texts of one run. A POST, so that it's never cached or repeated by accident. One run each time, there is no list. The node writes down each look.
+
+## Changes (`use: change`)
+
+Every body has `action_id` (made by Control). Sending the same one again gives the first answer, and does nothing. `expected` is what the person saw: if it's no longer so, 409 `changed`.
+
+| Address | Body, besides `action_id` |
+|---|---|
+| `POST /runs/{id}/stop` | |
+| `POST /runs/{id}/decision` | `approval_id`, `approve` |
+| `POST /runs/{id}/retry` | Starts a new run from the same message, only if the old one `failed` or was `stopped` and no change was made or may have been made. Gives the new run's id |
+| `POST /pause`, `POST /resume` | `agent`, or `null` for all. New runs get a clear refusal. Runs that work already may end. Waiting ones stay |
+| `PUT /agents/{agent}/tools/{tool}` | `mode`: `ask`, `off`, or `null` for what the file says. `expected` |
+| `PUT /limits/{name}` | `value`, or `null` for what the file says. At most `ceiling`. `expected` |
+
+Each answers `{"ok": true, "action_id", "result": {...}}`.
+
+**Approving for a client:** the person is Joe, not the client's user. The node keeps `by` as `control:<sub>`.
+
+## Events (node to Control)
+
+`POST <control>/intake/v1/node-events`, signed by the node with the same kind of pass: `iss` is the node's id, `aud` is `multipaas-control`, `use` is `event`, no `sub`, `name` or `reason`.
+
+```json
+{"events": [{"id": "…32 hex…", "at": "2026-12-23T10:00:00.000Z", "type": "run_failed", "data": {"run": "…", "agent": "support", "reason_code": "model_unreachable"}}]}
+```
+
+- Types: `started` (version), `run_failed`, `run_waiting`, `limit_near` (80%), `limit_reached`, `service_unhealthy`, `service_healthy`, `connection_changed`, `changed` (as in `GET /changes`).
+- At most 100 events and 64 KB. Control ignores an `id` it has. Events are a hint: Control never acts on a node because of one.
+- With `connection: off`, the node sends one last `connection_changed`, then nothing.
+- If Control can't be reached, the node drops events after a few tries. It never holds up a run.
+
+## Versions
+
+`GET /status` has `protocol: 1`. New fields and addresses may be added to 1. `can` tells Control which it has.
