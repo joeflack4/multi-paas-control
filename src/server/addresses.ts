@@ -53,3 +53,15 @@ export function guardedLookup(allowed: (address: string) => boolean, find: Resol
     done(null, addresses[0]!.address, addresses[0]!.family)
   })
 }
+
+/** Who counts as one stranger: an IPv4 address, or a whole IPv6 /64, as one person gets at least that many addresses. */
+export function network(address: string): string {
+  if (isIP(address) !== 6) return address
+  const [head = '', tail] = new URL(`http://[${address.split('%')[0]}]`).hostname.slice(1, -1).split('::') as [string, string?]
+  const left = head ? head.split(':') : []
+  const right = tail ? tail.split(':') : []
+  const all = [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+  if (all.slice(0, 6).join(':') !== '0:0:0:0:0:ffff') return `${all.slice(0, 4).join(':')}::/64`
+  // An IPv4 address that is written as IPv6
+  return all.slice(6).flatMap((part) => [parseInt(part, 16) >> 8, parseInt(part, 16) & 255]).join('.')
+}

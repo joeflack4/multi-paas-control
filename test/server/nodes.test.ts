@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { nodeState } from '../../src/server/node-state.ts'
 import { Status } from '../../src/shared/node-protocol.ts'
-import { fakeNode, record, refuse, RUN, run, server, status } from './helpers.ts'
+import { fakeNode, passkeyUsed, record, refuse, RUN, run, server, status } from './helpers.ts'
 
 describe('state', () => {
   const now = new Date('2026-12-23T12:00:00Z')
@@ -89,6 +89,10 @@ describe('routes', () => {
     const secret = 'the secret words of a user'
     const reader = await s.signedIn('viewer', { may_read_text: true, name: 'Reader' })
     const path = `${here}/runs/${RUN}/text`
+    const look = async () => {
+      await passkeyUsed(s.owner, reader.hash, { text: { node_id: 'shop-main', run_id: RUN } })
+      return reader.post(path, { reason: 'The client asked' })
+    }
     let atAsk: any[] = []
     node.answers[`POST /runs/${RUN}/text`] = async (_: any, res: any) => {
       atAsk = await record(s.owner)
@@ -97,15 +101,15 @@ describe('routes', () => {
     expect((await viewer.post(path, { reason: 'Because' })).status).toBe(403)
     expect((await reader.post(path, { reason: 'x' })).status).toBe(422)
     expect(atAsk).toHaveLength(0)
-    expect((await reader.post(path, { reason: 'The client asked' })).body.message).toBe(secret)
+    expect((await look()).body.message).toBe(secret)
     expect(atAsk.at(-1)).toMatchObject({ kind: 'text.read', person: 'Reader', outcome: 'started', reason: 'The client asked', node_id: 'shop-main', client_id: 'shop' })
     expect(node.seen.at(-1)!.claims).toMatchObject({ use: 'text', reason: 'The client asked' })
 
     node.answers[`POST /runs/${RUN}/text`] = refuse(403, 'text_off')
-    expect((await reader.post(path, { reason: 'The client asked' })).body.code).toBe('text_off')
+    expect((await look()).body.code).toBe('text_off')
     node.answers[`POST /runs/${RUN}/text`] = { id: RUN, message: 5, answer: secret }
-    expect((await reader.post(path, { reason: 'The client asked' })).body.code).toBe('bad_answer')
-    expect((await record(s.owner)).map((l) => l.outcome)).toEqual(['started', 'ok', 'started', 'refused', 'started', 'unsure'])
+    expect((await look()).body.code).toBe('bad_answer')
+    expect((await record(s.owner)).map((l) => l.outcome)).toEqual(['refused', 'started', 'ok', 'started', 'refused', 'started', 'unsure'])
 
     const { rows } = await s.owner.query(`SELECT string_agg(t::text, ' ') AS all FROM (SELECT to_jsonb(r) t FROM record r UNION ALL SELECT to_jsonb(n) FROM node_snapshots n UNION ALL SELECT to_jsonb(a) FROM actions a) x`)
     expect(rows[0].all).not.toContain(secret)

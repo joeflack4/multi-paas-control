@@ -1,14 +1,18 @@
 /** Things that only somebody at the server's command line may do. Uses the owner's database user. */
-import { makeLink } from './auth.ts'
+import { makeLink, revokePasskeys } from './auth.ts'
 import { loadFiles, ownerUrl } from './config.ts'
 import { connect, type Db } from './db.ts'
 import { createDatabase, migrate } from './migrate.ts'
 import { checkRecord } from './record.ts'
+import { plural } from './words.ts'
 
 const HELP = `npm run control -- <what>
   migrate                 Brings the database up to date
   setup-link              A link for the first owner. Works once, for 30 minutes, while nobody has an account
-  recovery-link "<name>"  A link for an owner who lost their passkey. Signs them out everywhere when used
+  recovery-link "<name>"  A link for an owner who lost their passkey. When it's used, their old
+                          passkeys end and they are signed out everywhere
+  revoke-passkeys "<name>"
+                          Ends all passkeys of a person and signs them out everywhere, now
   check-record            Looks whether a line of the record was changed`
 
 loadFiles()
@@ -21,7 +25,7 @@ async function withOwner(work: (db: Db) => Promise<void>) {
 async function link(name?: string) {
   const origin = process.env.CONTROL_ORIGIN
   if (!origin) throw new Error('CONTROL_ORIGIN is not set')
-  await withOwner(async (db) => console.log(`${origin}/setup?token=${await makeLink(db, name)}\nWorks once, for 30 minutes.`))
+  await withOwner(async (db) => console.log(`${origin}/setup#token=${await makeLink(db, name)}\nWorks once, for 30 minutes.`))
 }
 
 try {
@@ -31,7 +35,9 @@ try {
     console.log(done.length ? `Applied ${done.join(', ')}` : 'The database is up to date')
   } else if (what === 'setup-link') await link()
   else if (what === 'recovery-link' && name) await link(name)
-  else if (what === 'check-record') {
+  else if (what === 'revoke-passkeys' && name) {
+    await withOwner(async (db) => console.log(`Ended ${plural(await revokePasskeys(db, name), 'passkey')}, and signed them out everywhere.\nFor an owner: recovery-link makes a new one.`))
+  } else if (what === 'check-record') {
     await withOwner(async (db) => {
       const { ok, lines, broken_at } = await checkRecord(db)
       console.log(ok ? `All ${lines} lines are as they were written` : `Line ${broken_at} isn't as it was written`)

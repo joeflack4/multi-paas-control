@@ -5,12 +5,12 @@ import {
   type AuthenticationResponseJSON, type RegistrationResponseJSON,
 } from '@simplewebauthn/server'
 import { z } from 'zod'
-import type { Session } from '../shared/api.ts'
+import { PasskeyFor, type Session } from '../shared/api.ts'
 import { sha256 } from '../shared/pass.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { limiter, Refused, route, type Context } from './http.ts'
 import { addLine } from './record.ts'
-import { endSession, newToken, startSession } from './sessions.ts'
+import { endSession, keepPasskeyUse, newToken, passkeyAbout, startSession } from './sessions.ts'
 import { line } from './words.ts'
 
 type Purpose = 'register' | 'login' | 'again'
@@ -26,11 +26,11 @@ const Assertion = z.object({ ...credential, response: z.object({ clientDataJSON:
 const badPasskey = () => new Refused(403, 'not_allowed', 'That passkey did not work')
 const badLink = () => new Refused(403, 'not_allowed', 'This link was used already or has ended. Make a new one')
 
-interface Challenge { bound_to: string; person_id: string | null; person_name: string | null }
+interface Challenge { bound_to: string; person_id: string | null; person_name: string | null; about: string | null }
 async function keepChallenge(db: Db, challenge: string, purpose: Purpose, about: Challenge) {
   await db.query('DELETE FROM challenges WHERE expires_at < now()')
-  await db.query(`INSERT INTO challenges (challenge, purpose, bound_to, person_id, person_name, expires_at) VALUES ($1, $2, $3, $4, $5, now() + interval '5 minutes')`,
-    [challenge, purpose, about.bound_to, about.person_id, about.person_name])
+  await db.query(`INSERT INTO challenges (challenge, purpose, bound_to, person_id, person_name, about, expires_at) VALUES ($1, $2, $3, $4, $5, $6, now() + interval '5 minutes')`,
+    [challenge, purpose, about.bound_to, about.person_id, about.person_name, about.about])
 }
 /** Takes it out, whatever comes next: a challenge works once, for what it was made for. */
 async function takeChallenge(db: Db, clientData: string, purpose: Purpose, boundTo: string) {
@@ -38,17 +38,18 @@ async function takeChallenge(db: Db, clientData: string, purpose: Purpose, bound
   try { challenge = JSON.parse(Buffer.from(clientData, 'base64url').toString()).challenge } catch { throw badPasskey() }
   if (typeof challenge !== 'string') throw badPasskey()
   const { rows: [row] } = await db.query<Challenge>(
-    'DELETE FROM challenges WHERE challenge = $1 AND purpose = $2 AND bound_to = $3 AND expires_at > now() RETURNING bound_to, person_id, person_name', [challenge, purpose, boundTo])
+    'DELETE FROM challenges WHERE challenge = $1 AND purpose = $2 AND bound_to = $3 AND expires_at > now() RETURNING bound_to, person_id, person_name, about', [challenge, purpose, boundTo])
   if (!row) throw badPasskey()
   return { ...row, challenge }
 }
 
 const nobody = async (db: Client) => (await db.query('SELECT 1 FROM people LIMIT 1')).rowCount === 0
 
-async function openLink(db: Client, hash: string, lock = false) {
+/** Looks only. `use_link` in the database checks it again and uses it up. */
+async function openLink(db: Client, hash: string) {
   const { rows: [link] } = await db.query<{ person_id: string | null; name: string | null }>(
     `SELECT l.person_id, p.name FROM links l LEFT JOIN people p ON p.id = l.person_id
-     WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND p.disabled_at IS NULL ${lock ? 'FOR UPDATE OF l' : ''}`, [hash])
+     WHERE l.token_hash = $1 AND l.used_at IS NULL AND l.expires_at > now() AND p.disabled_at IS NULL`, [hash])
   if (!link || (!link.person_id && !(await nobody(db)))) throw badLink()
   return link
 }
@@ -61,24 +62,29 @@ async function session(db: Db, config: Context['config'], personId?: string): Pr
 /** Checks the answer of a passkey that signs in, or that is asked again. */
 async function checkPasskey(ctx: Context, response: z.output<typeof Assertion>, purpose: 'login' | 'again', boundTo: string) {
   const { db, config } = ctx
-  const { challenge } = await takeChallenge(db, response.response.clientDataJSON, purpose, boundTo)
-  const { rows: [key] } = await db.query<{ id: string; name: string; public_key: Buffer; counter: number }>(
-    'SELECT p.id, p.name, k.public_key, k.counter FROM passkeys k JOIN people p ON p.id = k.person_id WHERE k.id = $1 AND p.disabled_at IS NULL', [response.id])
-  if (!key) throw badPasskey()
+  /** On record if we know who it is: the person who is asked again, or the one whose passkey this is. */
+  const refused = async (person: { id: string; name: string } | null | undefined) => {
+    if (person) await ctx.note({ person, kind: `auth.${purpose}`, what: 'A passkey was refused' })
+    return badPasskey()
+  }
+  const asked = purpose === 'again' ? ctx.person : null
+  const kept = await takeChallenge(db, response.response.clientDataJSON, purpose, boundTo).catch(async (error) => { throw error instanceof Refused ? await refused(asked) : error })
+  const { rows: [key] } = await db.query<{ id: string; name: string; public_key: Buffer; counter: number; revoked_at: Date | null }>(
+    'SELECT p.id, p.name, k.public_key, k.counter, k.revoked_at FROM passkeys k JOIN people p ON p.id = k.person_id WHERE k.id = $1 AND p.disabled_at IS NULL', [response.id])
+  if (!key || key.revoked_at || (asked && key.id !== asked.id)) throw await refused(asked ?? key)
   try {
     const { verified, authenticationInfo } = await verifyAuthenticationResponse({
-      response: response as AuthenticationResponseJSON, expectedChallenge: challenge, expectedOrigin: config.origin, expectedRPID: config.rpId, requireUserVerification: true,
+      response: response as AuthenticationResponseJSON, expectedChallenge: kept.challenge, expectedOrigin: config.origin, expectedRPID: config.rpId, requireUserVerification: true,
       credential: { id: response.id, publicKey: new Uint8Array(key.public_key), counter: key.counter },
     })
     if (!verified) throw badPasskey()
     // The counter only goes up, also when two arrive at once
-    const { rowCount } = await db.query('UPDATE passkeys SET counter = $2, last_used_at = now() WHERE id = $1 AND (counter < $2 OR $2 = 0)', [response.id, authenticationInfo.newCounter])
+    const { rowCount } = await db.query('UPDATE passkeys SET counter = $2, last_used_at = now() WHERE id = $1 AND revoked_at IS NULL AND (counter < $2 OR $2 = 0)', [response.id, authenticationInfo.newCounter])
     if (!rowCount) throw badPasskey()
   } catch {
-    await addLine(db, { person: key, kind: `auth.${purpose}`, what: 'A passkey was refused', outcome: 'refused' })
-    throw badPasskey()
+    throw await refused(key)
   }
-  return key
+  return { person: key, about: kept.about }
 }
 
 export function authRoutes(perMinute: number) {
@@ -92,12 +98,12 @@ export function authRoutes(perMinute: number) {
       const link = await openLink(db, hash)
       const personId = link.person_id ?? randomBytes(16).toString('hex')
       const name = link.name ?? input.name ?? 'Owner'
-      const { rows } = await db.query<{ id: string; transports: Transports }>('SELECT id, transports FROM passkeys WHERE person_id = $1', [personId])
+      // Names no older passkeys: a recovery ends them, also one that is on this device
       const options = await generateRegistrationOptions({
         rpName: 'MultiPaaS Control', rpID: config.rpId, userName: name, userDisplayName: name, userID: new Uint8Array(Buffer.from(personId)),
-        excludeCredentials: rows, attestationType: 'none', authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+        attestationType: 'none', authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
       })
-      await keepChallenge(db, options.challenge, 'register', { bound_to: hash, person_id: personId, person_name: name })
+      await keepChallenge(db, options.challenge, 'register', { bound_to: hash, person_id: personId, person_name: name, about: null })
       return options
     }),
 
@@ -111,35 +117,35 @@ export function authRoutes(perMinute: number) {
       }).catch(() => null)
       if (!checked?.verified) throw badPasskey()
       const { credential } = checked.registrationInfo
-      const person = { id: kept.person_id!, name: kept.person_name! }
-      await tx(db, async (client) => {
-        await client.query('SELECT pg_advisory_xact_lock(4300, 2)') // Two setup links can't both make a first owner
-        const link = await openLink(client, hash, true)
-        if (!link.person_id) await client.query(`INSERT INTO people (id, name, role, may_read_text, may_decide) VALUES ($1, $2, 'owner', true, true)`, [person.id, person.name])
-        await client.query('INSERT INTO passkeys (id, person_id, public_key, counter, transports) VALUES ($1, $2, $3, $4, $5)',
-          [credential.id, person.id, Buffer.from(credential.publicKey), credential.counter, credential.transports ?? []])
-        await client.query('UPDATE links SET used_at = now() WHERE token_hash = $1', [hash])
-        // After a recovery, whoever was signed in as this person has to sign in again
-        await client.query('DELETE FROM sessions WHERE person_id = $1', [person.id])
-        await addLine(client, { person, kind: link.person_id ? 'auth.recovered' : 'auth.first_owner', what: link.person_id ? 'Added a passkey with a recovery link' : 'Became the first owner', outcome: 'ok' })
+      const personId = await tx(db, async (client) => {
+        const { rows: [person] } = await client.query<{ id: string; name: string; recovered: boolean }>('SELECT * FROM use_link($1, $2, $3, $4, $5, $6, $7)',
+          [input.token, kept.person_id, kept.person_name, credential.id, Buffer.from(credential.publicKey), credential.counter, credential.transports ?? []])
+        if (!person) throw badLink()
+        await addLine(client, {
+          person, kind: person.recovered ? 'auth.recovered' : 'auth.first_owner',
+          what: person.recovered ? 'Made a passkey with a recovery link. The older passkeys ended' : 'Became the first owner', outcome: 'ok',
+        })
         await startSession(client, config, res, person.id)
+        return person.id
       })
-      return session(db, config, person.id)
+      return session(db, config, personId)
     }),
 
     route('post', '/api/auth/login/options', 'anyone', nothing, async ({ db, config, ip }) => {
       limit(ip)
       // Names no passkeys, so it tells a stranger nothing. The browser offers the ones it has
       const options = await generateAuthenticationOptions({ rpID: config.rpId, userVerification: 'required' })
-      await keepChallenge(db, options.challenge, 'login', { bound_to: '', person_id: null, person_name: null })
+      await keepChallenge(db, options.challenge, 'login', { bound_to: '', person_id: null, person_name: null, about: null })
       return options
     }),
 
     route('post', '/api/auth/login/verify', 'anyone', z.strictObject({ response: Assertion }), async (ctx, input) => {
       const { db, config, ip, res } = ctx
       limit(ip)
-      const person = await checkPasskey(ctx, input.response, 'login', '')
+      const { person } = await checkPasskey(ctx, input.response, 'login', '')
       await tx(db, async (client) => {
+        // Whoever revokes it now waits for this, and then ends the new session too
+        if (!(await client.query('SELECT 1 FROM passkeys WHERE id = $1 AND revoked_at IS NULL FOR SHARE', [input.response.id])).rowCount) throw badPasskey()
         if (ctx.session) await endSession(client, config, res, ctx.session.hash)
         await addLine(client, { person, kind: 'auth.login', what: 'Signed in', outcome: 'ok' })
         await startSession(client, config, res, person.id)
@@ -147,20 +153,20 @@ export function authRoutes(perMinute: number) {
       return session(db, config, person.id)
     }),
 
-    route('post', '/api/auth/again/options', { role: 'viewer' }, nothing, async ({ db, config, ip, person, session }) => {
+    route('post', '/api/auth/again/options', { role: 'viewer' }, z.strictObject({ for: PasskeyFor }), async ({ db, config, ip, person, session }, input) => {
       limit(ip)
-      const { rows } = await db.query<{ id: string; transports: Transports }>('SELECT id, transports FROM passkeys WHERE person_id = $1', [person.id])
+      const { rows } = await db.query<{ id: string; transports: Transports }>('SELECT id, transports FROM passkeys WHERE person_id = $1 AND revoked_at IS NULL', [person.id])
       const options = await generateAuthenticationOptions({ rpID: config.rpId, userVerification: 'required', allowCredentials: rows })
-      await keepChallenge(db, options.challenge, 'again', { bound_to: session.hash, person_id: person.id, person_name: null })
+      await keepChallenge(db, options.challenge, 'again', { bound_to: session.hash, person_id: person.id, person_name: null, about: passkeyAbout(input.for) })
       return options
     }),
 
     route('post', '/api/auth/again/verify', { role: 'viewer' }, z.strictObject({ response: Assertion }), async (ctx, input) => {
-      const { db, ip, person, session } = ctx
+      const { db, ip, session } = ctx
       limit(ip)
-      const owner = await checkPasskey(ctx, input.response, 'again', session.hash)
-      if (owner.id !== person.id) throw badPasskey()
-      await db.query('UPDATE sessions SET passkey_at = now() WHERE token_hash = $1', [session.hash])
+      const { about } = await checkPasskey(ctx, input.response, 'again', session.hash)
+      if (!about) throw badPasskey()
+      await keepPasskeyUse(db, session.hash, about)
       return { ok: true }
     }),
 
@@ -190,4 +196,18 @@ export async function makeLink(owner: Client, name?: string): Promise<string> {
   await owner.query(`INSERT INTO links (token_hash, person_id, expires_at) VALUES ($1, $2, now() + interval '30 minutes')`, [sha256(token), person?.id ?? null])
   await addLine(owner, { person: { id: null, name: 'Command line' }, kind: 'auth.link', what: person ? `Made a recovery link for ${person.name}` : 'Made the setup link', outcome: 'ok' })
   return token
+}
+
+/** For the command line, with the owner's database user: shuts out all passkeys of a person, now. Returns how many. */
+export async function revokePasskeys(owner: Db, name: string): Promise<number> {
+  const { rows } = await owner.query<{ id: string; name: string }>('SELECT id, name FROM people WHERE name = $1 OR id = $1', [name])
+  if (rows.length !== 1) throw new Error(rows.length ? 'More than one person has that name. Use the id' : 'Nobody has that name')
+  const person = rows[0]!
+  return tx(owner, async (client) => {
+    // The passkeys first: a sign-in that is under way ends before this, and its session goes too
+    const { rowCount } = await client.query('UPDATE passkeys SET revoked_at = now() WHERE person_id = $1 AND revoked_at IS NULL', [person.id])
+    await client.query('DELETE FROM sessions WHERE person_id = $1', [person.id])
+    await addLine(client, { person: { id: null, name: 'Command line' }, kind: 'auth.revoked', what: `Ended all passkeys of ${person.name}`, outcome: 'ok' })
+    return rowCount ?? 0
+  })
 }
