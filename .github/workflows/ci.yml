@@ -26,3 +26,5 @@ jobs:
       - run: npm run typecheck
       - run: npm run contract && git diff --exit-code contract
       - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e:real

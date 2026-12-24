@@ -1,0 +1,80 @@
+/** From start to finish: pages, server, database and made-up nodes. Nothing is mocked but the passkey device. */
+import { randomBytes } from 'node:crypto'
+import type { Server } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import { createApp } from '../src/server/app.ts'
+import { makeLink } from '../src/server/auth.ts'
+import { readConfig } from '../src/server/config.ts'
+import { connect, type Db } from '../src/server/db.ts'
+import { createDatabase, migrate } from '../src/server/migrate.ts'
+import { seed } from '../src/server/seed.ts'
+import { openDatabase } from '../src/server/start.ts'
+import { startStandin } from '../src/standin/server.ts'
+import { expect, test, virtualPasskeys } from './helpers.ts'
+
+let server: Server, owner: Db, db: Db, standin: Awaited<ReturnType<typeof startStandin>>
+const name = `test_${randomBytes(6).toString('hex')}`
+
+test.beforeAll(async ({ baseURL }) => {
+  const url = new URL(process.env.TEST_DATABASE_URL!)
+  url.pathname = `/${name}`
+  await createDatabase(url.href)
+  await migrate(url.href)
+  owner = connect(url.href)
+  url.username = 'control_app'
+  const config = readConfig({ CONTROL_DEV: '1', CONTROL_ORIGIN: baseURL, CONTROL_DATABASE_URL: url.href, CONTROL_KEY_ENCRYPTION_KEY: randomBytes(32).toString('hex') })
+  let keys = {}
+  standin = await startStandin({ port: 0, keys: () => keys, wakeMs: 200 })
+  keys = await seed(owner, config.encryptionKey, standin.url)
+  db = await openDatabase(config)
+  server = createApp({ config, db, webDir: fileURLToPath(new URL('../dist/e2e-real', import.meta.url)) }).listen(4340, 'localhost')
+  await new Promise((done) => server.once('listening', done))
+})
+test.afterAll(async () => {
+  server?.closeAllConnections()
+  await new Promise((done) => (server ? server.close(done) : done(null)))
+  await standin?.close()
+  await db?.end()
+  await owner?.end()
+  const admin = connect(process.env.TEST_DATABASE_URL!)
+  await admin.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`)
+  await admin.end()
+})
+
+test('first owner, nodes, a broken one, a run, stop a run, and it is in the record', async ({ page }) => {
+  await virtualPasskeys(page)
+  const answer = await page.goto('/')
+  expect(answer!.headers()['content-security-policy']).toContain("default-src 'none'")
+  await expect(page.getByText('Nobody has an account yet')).toBeVisible()
+
+  await page.goto(`/setup?token=${await makeLink(owner)}`)
+  await page.getByLabel('Your name').fill('Sam Rivers')
+  await page.getByRole('button', { name: 'Make a passkey' }).click()
+  await expect(page.getByRole('heading', { name: 'Nodes' })).toBeVisible()
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await expect(page.getByRole('heading', { name: 'Nodes' })).toBeVisible()
+  await expect(page.getByText('Harbor Books')).toBeVisible()
+
+  await page.goto('/nodes/pine-dental-main')
+  await expect(page.getByRole('heading', { name: /Pine Dental/ })).toBeVisible()
+  await expect(page.locator('main')).toContainText(/not healthy|Unhealthy/i)
+  await page.locator('a[href*="/nodes/pine-dental-main/runs/"]').first().click()
+  await expect(page).toHaveURL(/runs\/[0-9a-f]{32}$/)
+  await expect(page.locator('main')).toContainText(/characters/)
+
+  const { runs } = await page.evaluate(async () => (await fetch('/api/nodes/harbor-books-main/runs?status=running')).json()) as { runs: { id: string }[] }
+  await page.goto(`/nodes/harbor-books-main/runs/${runs[0]!.id}`)
+  await page.getByRole('button', { name: 'Stop this run' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Stop this run' })
+  await dialog.getByRole('textbox').fill('The customer asked for it on a call')
+  await dialog.getByRole('button', { name: 'Stop this run' }).click()
+  await expect(page.getByRole('dialog')).toContainText('Done.')
+  await page.getByRole('button', { name: 'Close' }).click()
+
+  await page.getByRole('link', { name: 'Record', exact: true }).click()
+  await expect(page.locator('tbody tr').first()).toContainText('The customer asked for it on a call')
+  await expect(page.locator('tbody tr').first()).toContainText(runs[0]!.id)
+  const check = await page.evaluate(async () => (await fetch('/api/record/check')).json())
+  expect(check).toMatchObject({ ok: true })
+})
