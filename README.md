@@ -2,7 +2,9 @@
 
 Joe's private app for looking after MultiPaaS clients and the node that runs for each.
 
-**Status:** being built. [Plan](docs/plan.md) · [How it talks to nodes](docs/node-protocol.md) · [How the public site hands over requests](docs/site-contract.md) · [Board](https://jf4.dev/multipaas-control-board)
+**Live:** https://jf4.dev/multipaas-control, with made-up clients and nodes only. The first visit after a quiet spell is slower. [How it's online, and how to switch it off](docs/going-online.md).
+
+**Status:** works, for demos. [Plan](docs/plan.md) · [How it talks to nodes](docs/node-protocol.md) · [How the public site hands over requests](docs/site-contract.md) · [Board](https://jf4.dev/multipaas-control-board)
 
 ## Start it
 
