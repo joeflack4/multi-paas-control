@@ -245,7 +245,16 @@ button.link { border: 0; background: none; padding: 0; color: var(--accent); tex
 .findings .what { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .timeline li { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; }
 .timeline .when { color: var(--quiet); }
-.unusual { margin: 8px 0; padding: 8px 12px 8px 30px; background: var(--warn-bg); border-left: 4px solid var(--warn); border-radius: var(--radius); }
+.answers td.uncounted { color: var(--quiet); }
+@media (max-width: 800px) {
+  table.list.answers, .answers tbody { display: block; background: none; border: 0; }
+  .answers thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .answers tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 8px; }
+  .list.answers td { display: block; border: 0; padding: 0; min-width: 0; }
+  .answers td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; color: var(--quiet); }
+  .answers td.title, .answers td.uncounted, .answers td[data-label="So"] { grid-column: 1 / -1; }
+  .answers td[data-label="So"]::before { content: none; }
+}
 .summary textarea { max-width: 720px; }
 summary { cursor: pointer; }
 @media (max-width: 500px) { .timeline li { grid-template-columns: minmax(0, 1fr); gap: 2px; } }

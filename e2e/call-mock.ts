@@ -1,5 +1,5 @@
 // What the made-up Control says for the overview, "Find the fault", the summary and the charts. Made from the fixtures.
-import type { Faults, Metrics, Overview, Summary } from '../src/shared/api.ts'
+import type { AnswerSpan, AnswerWord, Answers, Faults, Metrics, Overview, Summary } from '../src/shared/api.ts'
 import type { World } from './fixtures.ts'
 
 const HOUR = 3600_000
@@ -13,7 +13,7 @@ function overview(world: World, id: string): Overview {
   }))
   if (off) {
     const no = { ok: false as const, why: off }
-    return { failures: no, waiting: no, limits: no, unusual: no, timeline: { lines, node: no } }
+    return { failures: no, waiting: no, limits: no, answers: no, timeline: { lines, node: no } }
   }
   const runs = world.runs[id] ?? []
   const failed = runs.filter((r) => r.status === 'failed')
@@ -32,7 +32,7 @@ function overview(world: World, id: string): Overview {
     },
     waiting: { ok: true, value: runs.filter((r) => r.status === 'waiting_for_approval').map((r) => ({ id: r.id, agent: r.agent, tool: r.waiting_for, since: r.updated_at })) },
     limits: { ok: true, value: [{ name: 'usd_per_day', value: usd.usd_limit, used: usd.usd, file_value: usd.usd_limit, ceiling: 20 }, { name: 'usd_per_run', value: 0.02, used: null, file_value: 0.02, ceiling: 0.1 }] },
-    unusual: { ok: true, value: id === 'northwind-repairs-main' ? [{ metric: 'refusals', before: 0.02, after: 0.31, since: { at: at(1560), kind: 'tool' } }] : [] },
+    answers: { ok: true, value: answers(id) },
     timeline: {
       node: { ok: true, value: null },
       lines: [
@@ -40,6 +40,29 @@ function overview(world: World, id: string): Overview {
         ...lines,
       ],
     },
+  }
+}
+
+/** Pine Dental: refusals up since a change three days ago. The others: nothing much. */
+function answers(id: string): Answers {
+  const up = id === 'pine-dental-main'
+  const span = (refusals: [number, number, AnswerWord]): AnswerSpan => ({
+    runs: { now: 64, before: 58 }, done: { now: 60, before: 55 },
+    rows: [
+      { metric: 'refusals', now: refusals[0], before: refusals[1], word: refusals[2] },
+      { metric: 'unconfirmed', now: null, before: null, word: 'not_counted' },
+      { metric: 'handovers', now: null, before: null, word: 'not_counted' },
+      { metric: 'failures', now: 3.1, before: 3.4, word: 'same' },
+      { metric: 'p50', now: 3.2, before: 3, word: 'same' },
+      { metric: 'p95', now: 14, before: 7.1, word: 'higher' },
+      { metric: 'cost', now: 0.0019, before: 0.0031, word: 'lower' },
+    ],
+  })
+  return {
+    week: span(up ? [18, 4, 'much_higher'] : [3, 4, 'same']),
+    change: up
+      ? { state: 'compared', at: new Date(Date.now() - 72 * HOUR).toISOString(), kind: 'tool', what: 'Made cancel_booking of front-desk ask a person', span: span([31, 3, 'much_higher']) }
+      : { state: 'none' },
   }
 }
 

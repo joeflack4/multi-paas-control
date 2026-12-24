@@ -4,9 +4,8 @@ import { Link } from 'react-router'
 import type { NodeLine, Overview as Data, Part, TimelineLine } from '../../../shared/api.ts'
 import { own } from '../../../shared/checks.ts'
 import { named, quote } from '../../../shared/quote.ts'
-import { unusualChange } from '../../../shared/unusual.ts'
 import { useSession } from '../../data/auth.ts'
-import { duration, reason, sentence, whole } from '../../data/format.ts'
+import { duration, reason, whole } from '../../data/format.ts'
 import { LIMITS } from '../../data/limits.ts'
 import { blocked } from '../../data/may.ts'
 import { useOverview } from '../../data/call.ts'
@@ -18,6 +17,7 @@ import { Boundary } from '../../ui/Boundary.tsx'
 import { Says } from '../../ui/Says.tsx'
 import { ClientTime, Time, useNow } from '../../ui/Time.tsx'
 import { ClientSummary, FindFault } from './CallTools.tsx'
+import { Answers } from './Answers.tsx'
 import { useNodeContext } from './Node.tsx'
 import { NoRuns } from './Runs.tsx'
 import { ViewSection } from './ViewSection.tsx'
@@ -177,17 +177,8 @@ export function Overview() {
               </>
             ) : <p className="empty">No failed runs in the last 24 hours.</p>}
           </Section>
-          <Section title="What is unusual" part={data?.unusual} more={<Link to="charts">Charts</Link>}>
-            {(unusual) => unusual.length ? (
-              <ul className="unusual">
-                {unusual.map((u) => (
-                  <li key={u.metric + (u.since?.at ?? '')}>
-                    <strong>{unusualChange(u)}</strong>{' '}
-                    {u.since ? <>since {u.since.kind === 'version' ? 'the update' : `the ${sentence(u.since.kind).toLowerCase()} change`} <Time at={u.since.at} /></> : 'this week, against the week before'}
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="empty">Nothing unusual against the week before: refusals, failures, time and cost.</p>}
+          <Section title="What is unusual" part={data?.answers} more={<Link to="charts">Charts</Link>}>
+            {(answers) => <Answers data={answers} zone={node.time_zone} />}
           </Section>
           <section aria-label="Which run does the client mean?">
             <h2>Which run does the client mean?</h2>

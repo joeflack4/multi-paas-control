@@ -35,8 +35,12 @@ describe('the stories of the made-up nodes', () => {
   })
   test('Northwind Repairs: refusals rose after a tool was made stricter', async () => {
     const o = await overview('northwind-repairs-main')
-    expect(o.unusual).toMatchObject({ ok: true })
-    expect(o.unusual.ok && o.unusual.value.find((u) => u.metric === 'refusals')).toMatchObject({ since: { kind: 'tool' } })
+    expect(o.answers).toMatchObject({ ok: true, value: { change: { state: 'compared', kind: 'tool', what: 'Made send_message of dispatch ask a person' } } })
+    const { week, change } = o.answers.ok ? o.answers.value : ({} as never)
+    for (const span of [week, change.state === 'compared' ? change.span : week]) {
+      expect(['higher', 'much_higher']).toContain(span.rows.find((r) => r.metric === 'refusals')!.word)
+      expect(span.rows.find((r) => r.metric === 'handovers')!.word).toBe('not_counted')
+    }
     expect((await faults('northwind-repairs-main')).findings.map((x) => x.id)).toEqual(expect.arrayContaining(['unusual.refusals', 'tools', 'read_only']))
   })
   test('Demo Shop, Tidy Homes, an old node and a switched off one', async () => {
@@ -44,7 +48,7 @@ describe('the stories of the made-up nodes', () => {
     expect((await faults('tidy-homes-main')).findings).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'pause.all', means: expect.stringContaining('at the client') })]))
     const old = await overview('old-mill-main')
     expect(old.limits).toEqual({ ok: false, why: 'unsupported' })
-    expect(old.unusual).toEqual({ ok: false, why: 'unsupported' })
+    expect(old.answers).toEqual({ ok: false, why: 'unsupported' })
     expect((await faults('old-mill-main')).not_checked).toContain('Limits')
     expect(groups(await overview('lakeside-legal-main'))).toBe('switched_off')
     expect((await faults('lakeside-legal-main')).findings.map((x) => x.id)).toEqual(['off'])
@@ -52,7 +56,7 @@ describe('the stories of the made-up nodes', () => {
   test('every made-up node’s answers pass the schemas', async () => {
     for (const id of Object.keys(keys)) {
       const o = await overview(id)
-      for (const part of [o.failures, o.waiting, o.limits, o.unusual, o.timeline.node]) expect(part.ok ? 'ok' : part.why, id).not.toBe('bad_answer')
+      for (const part of [o.failures, o.waiting, o.limits, o.answers, o.timeline.node]) expect(part.ok ? 'ok' : part.why, id).not.toBe('bad_answer')
       expect((await faults(id)).findings.map((f) => f.id), id).not.toContain('answer')
     }
   })

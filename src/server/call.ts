@@ -11,7 +11,7 @@ import { within, type NodeClient } from './node-client.ts'
 import { getNode, read, readStatus, type NodeRow } from './nodes.ts'
 import { addLine, readLines } from './record.ts'
 import { summaryText } from './summary.ts'
-import { unusual } from './unusual.ts'
+import { answers, unusual } from './unusual.ts'
 
 const DAY = 24 * 3600_000
 const PAGES = 5 // Of 100 runs
@@ -102,7 +102,7 @@ export function callRoutes(ask: NodeClient) {
       return {
         failures, waiting, limits,
         timeline: { lines: await timeline(db, node.id, value(changes), only), node: changes.ok ? { ok: true, value: null } : changes },
-        unusual: metrics.ok ? { ok: true, value: unusual(metrics.value, value(changes) ?? [], now) } : metrics,
+        answers: metrics.ok ? { ok: true, value: answers(metrics.value, changes, now) } : metrics,
       }
     }),
 

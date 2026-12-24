@@ -267,8 +267,8 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
   const codes = id === 'demo-shop-test' ? USUAL.filter((c) => c !== 'tool_failed') : USUAL
   // Since when Control has had the stock agent of the bookshop paused: it has no newer runs
   const stockPaused = id === 'harbor-books-main' ? 6 * HOUR : 0
-  // At the repair firm, a tool was made stricter yesterday. Since then it says no far more often
-  const stricterAt = id === 'northwind-repairs-main' ? 26 * HOUR : 0
+  // At the repair firm, a tool was made stricter three days ago. Since then it says no far more often
+  const stricterAt = id === 'northwind-repairs-main' ? 3 * DAY : 0
   const add = (ago: number, fate: Fate) => {
     const turned = ago < stricterAt && fate === 'done' && random.next() < 0.35 ? 'declined' : fate
     data.runs.push(makeRun(data, now - ago, turned, ago < stockPaused ? 'support' : undefined))
@@ -306,6 +306,8 @@ export function makeNode(id: string, now: number, mark = ''): NodeData {
     record(stricterAt, 'tool', 'user_220', 'Made send_message of dispatch ask a person', { before: 'on', after: 'ask' })
     data.agents[0]!.tools.find((t) => t.name === 'send_message')!.mode = 'ask'
     const midnight = now - (now % DAY)
+    // Work every day, so that each week, and each side of the change, has enough to compare
+    for (let i = 0; i < 84; i++) add((i + 0.5) * 4 * HOUR, usualFate(random, codes))
     for (let i = 0; i < 45; i++) add((now - midnight) * (i + 0.5) / 45, 'done')
     const spent = data.runs.filter((run) => run.created >= midnight).reduce((sum, run) => sum + run.steps.reduce((s, x) => s + (x.cost_usd ?? 0), 0), 0)
     data.limits.usd_per_day = limit(Math.ceil((spent / 0.92) * 1000) / 1000, 1)
