@@ -10,8 +10,8 @@ Schemas: [`src/shared/site-contract.ts`](../src/shared/site-contract.ts). Signat
 2. A request starts nothing by itself. Joe looks at it and decides.
 3. No card numbers, bank details, passwords or keys. The payment company holds the card, and the site sends only its ids.
 4. Everything from the site is treated as written by a stranger.
-
-5. Dates are ISO 8601 with an offset of at most 14 hours, between 2000 and 2100. Texts have no control characters and no characters that can't be seen (Unicode `Cf`: zero-width ones, soft hyphens, ones that turn the direction). Only `use` may have line breaks and tabs. Otherwise 422 `invalid`. So the site should take these out, or ask the customer to, before it sends. Some emoji hold a zero-width joiner too.
+5. Dates are ISO 8601 with an offset of at most 14 hours, between 2000 and 2100. Texts have no control characters. Only `use` may have line breaks and tabs. Otherwise 422 `invalid`.
+6. Control removes characters that reorder text.
 
 ## Signing
 

@@ -12,6 +12,7 @@ import { connect } from '../../src/server/db.ts'
 import { createDatabase, migrate } from '../../src/server/migrate.ts'
 import { cleanIntake } from '../../src/server/requests.ts'
 import { webServer } from '../../src/server/web.ts'
+import { withoutReordering } from '../../src/shared/checks.ts'
 import { publicText, signPass } from '../../src/shared/pass.ts'
 import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../../src/standin/site.ts'
 import { closeAll, database, fakeNode, limits, listen, passkeyUsed, refuse, RUN, run, server, status } from './helpers.ts'
@@ -474,19 +475,38 @@ describe('10: an answer about another thing', () => {
 })
 
 describe('11: words that mislead', () => {
-  const HIDDEN = ['\u202Etxt', 'a\u200Bb', 'a\u2066b', '\uFEFFa']
-  test('characters that can\'t be seen are refused, from the site and from nodes', async () => {
-    const site = await withSite(s), send = await eventKey(s), viewer = await s.signedIn('viewer')
-    for (const bad of HIDDEN) {
-      const c = madeUpCustomer({ ...who, company: `Pine${bad}` })
-      expect(await site.request(c.newNode()), JSON.stringify(bad)).toMatchObject({ status: 422, body: { fields: ['company'] } })
-      const fine = madeUpCustomer(who).newNode()
-      expect((await site.request({ ...fine, node: { ...fine.node!, use: bad } })).status).toBe(422)
-      expect((await send([event('changed', { what: bad })])).status).toBe(422)
-      node.answers['GET /agents'] = { agents: [{ name: bad, version: '1', paused: false, tools: [] }] }
-      expect((await viewer.get('/api/nodes/shop-main/agents')).body.code).toBe('bad_answer')
+  // A family emoji (joiners), a Persian word (non-joiner), a soft hyphen and a direction mark: honest text
+  const FINE = ['👩‍👩‍👧 Books', 'می‌خواهم', 'Zahn\u00ADarzt', 'a\u200Eb', 'Zahnärzte 😀 日本']
+  const REORDER = '\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069'
+  test('characters that reorder text are removed, and nothing is refused for its format characters', async () => {
+    const site = await withSite(s), send = await eventKey(s), owner = await s.signedIn('owner')
+    for (const words of FINE) for (const [sent, kept] of [[words, words], [`${REORDER}${words}\u202E`, words]] as const) {
+      const request = madeUpCustomer({ ...who, company: sent }).newNode()
+      expect((await site.request({ ...request, node: { ...request.node!, use: sent } })).status, words).toBe(201)
+      expect((await owner.get(`/api/requests/${request.request_id}`)).body.contents).toMatchObject({ company: kept, node: { use: kept } })
+
+      expect((await send([event('changed', { what: sent })])).status).toBe(200)
+      expect((await owner.get('/api/nodes')).body.nodes[0].hint.what).toBe(`The node says: “${kept}”`)
+
+      node.answers['GET /status'] = status({ pauses: [{ agent: null, since: new Date().toISOString(), by: sent, via: 'client', reason: sent }] })
+      expect((await owner.post('/api/nodes/shop-main/refresh')).body.status.pauses[0]).toMatchObject({ by: kept, reason: kept })
+      node.answers['GET /agents'] = { agents: [{ name: sent, version: '1', paused: false, tools: [] }] }
+      expect((await owner.get('/api/nodes/shop-main/agents')).body.agents[0].name).toBe(kept)
+      // The names of the fields too, where they are words of the node
+      node.answers[`GET /runs/${RUN}`] = run({ tools: { [sent]: 'ask' } })
+      expect(Object.keys((await owner.get(`/api/nodes/shop-main/runs/${RUN}`)).body.tools)).toEqual([kept])
     }
-    expect((await site.request(madeUpCustomer({ ...who, company: 'Zahnärzte Größe 😀 日本' }).newNode())).status).toBe(201)
+  })
+  test('also when they are written as an escape, and an escaped backslash stays what it is', () => {
+    expect(JSON.parse(withoutReordering(String.raw`["a\u202Eb", "a\u202eb", "a\u2069\u2066b", "\\u202e", "\\\u202e", "\u200d\n\"", "\ud83d\ude00"]`))).toEqual(['ab', 'ab', 'ab', '\\u202e', '\\', '\u200D\n"', '😀'])
+  })
+  test('a repeat is compared by what was sent, not by what was kept', async () => {
+    const site = await withSite(s), c = madeUpCustomer({ ...who, company: 'Pine\u202E Dental' })
+    const request = c.newNode(), payment = c.payment('paid', { plan: 'start\u202Eer' })
+    const turned = Object.fromEntries(Object.entries(request).reverse()) as typeof request
+    expect([(await site.request(request)).status, (await site.request(request)).status, (await site.request(turned)).status]).toEqual([201, 200, 200])
+    for (const company of ['Pine Dental', 'Pine\u202D Dental', 'Pine \u202EDental']) expect((await site.request({ ...request, company })).status).toBe(409)
+    expect([(await site.payment(payment)).status, (await site.payment(payment)).status, (await site.payment({ ...payment, plan: 'starter' })).status]).toEqual([201, 200, 409])
   })
   test('what a node wrote is a quotation, and can\'t end it by itself', async () => {
     const send = await eventKey(s), owner = await s.signedIn('owner', { may_decide: true })

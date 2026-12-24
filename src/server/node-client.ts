@@ -5,6 +5,7 @@ import type { z } from 'zod'
 import { ErrorCode, NodeError } from '../shared/node-protocol.ts'
 import { CONTROL, signPass } from '../shared/pass.ts'
 import { BadAddress, guardedLookup, nodeUrl, resolve, type Resolve } from './addresses.ts'
+import { withoutReordering } from '../shared/checks.ts'
 import { NODE } from './caps.ts'
 import type { Db } from './db.ts'
 import { signingKey } from './keys.ts'
@@ -48,7 +49,7 @@ export function nodeClient({ db, encryptionKey, dev, timeoutMs = NODE.questionMs
     if (!answer.ok) return { ok: false, code: answer.tooMuch ? 'bad_answer' : 'unreachable', sure: !answer.sent, since: null, ...(answer.late && left < timeoutMs ? { cutShort: true } : {}) }
 
     let json: unknown
-    try { if (depth(answer.body) <= NODE.answerDepth) json = JSON.parse(answer.body) } catch { /* Stays undefined, and no schema takes that */ }
+    try { if (depth(answer.body) <= NODE.answerDepth) json = JSON.parse(withoutReordering(answer.body)) } catch { /* Stays undefined, and no schema takes that */ }
     if (answer.status === 200) {
       const { success, data } = schema.safeParse(json)
       return success ? { ok: true, value: data } : { ok: false, code: 'bad_answer', sure: false, since: null }
