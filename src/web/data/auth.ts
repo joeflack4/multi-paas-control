@@ -1,6 +1,6 @@
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { useQuery } from '@tanstack/react-query'
-import type { Session } from '../../shared/api.ts'
+import type { PasskeyFor, Session } from '../../shared/api.ts'
 import { api, Failure, plainWords } from './api.ts'
 import { queryClient } from './client.ts'
 
@@ -30,8 +30,9 @@ export async function register(token: string, name: string) {
   started(await api<Session>('/auth/register/verify', { token, response }))
 }
 
-export async function passkeyAgain() {
-  const optionsJSON = await api<LoginOptions>('/auth/again/options', {})
+/** One use, for one action or one look at text. */
+export async function passkeyAgain(what: PasskeyFor) {
+  const optionsJSON = await api<LoginOptions>('/auth/again/options', { for: what })
   const response = await startAuthentication({ optionsJSON })
   await api('/auth/again/verify', { response })
 }

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { hasPasskeys, passkeyWords, register, signIn, useSession } from '../data/auth.ts'
 import { Notice } from '../ui/basics.tsx'
 import { DemoMark } from '../ui/Frame.tsx'
@@ -52,9 +52,16 @@ export function SignIn({ setup, demo }: { setup: boolean; demo: boolean }) {
 }
 
 export function Setup() {
-  const [params] = useSearchParams()
-  const token = params.get('token')
+  const { hash } = useLocation()
   const navigate = useNavigate()
+  const [token, setToken] = useState<string | null>(null)
+  // After the #, so that the browser never sends it. Then it leaves the address, and with it the history
+  const given = new URLSearchParams(hash.slice(1)).get('token')
+  useEffect(() => {
+    if (!given) return
+    setToken(given)
+    void navigate('/setup', { replace: true })
+  }, [given])
   const demo = useSession().data?.demo ?? false
   const [name, setName] = useState('')
   const { busy, problem, run } = usePasskey()
@@ -67,7 +74,7 @@ export function Setup() {
   }
   return (
     <Card title="Make your passkey" demo={demo}>
-      {!token ? <Notice tone="bad">This address has no setup token. Open the whole link that the server printed.</Notice> : null}
+      {!token && !given ? <Notice tone="bad">This address has no setup token. Open the whole link that the server printed.</Notice> : null}
       {!hasPasskeys() ? NO_PASSKEYS : null}
       {token ? (
         <form onSubmit={submit}>

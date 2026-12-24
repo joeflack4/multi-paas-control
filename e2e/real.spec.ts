@@ -47,7 +47,7 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
   expect(answer!.headers()['content-security-policy']).toContain("default-src 'none'")
   await expect(page.getByText('Nobody has an account yet')).toBeVisible()
 
-  await page.goto(`/setup?token=${await makeLink(owner)}`)
+  await page.goto(`/setup#token=${await makeLink(owner)}`)
   await page.getByLabel('Your name').fill('Sam Rivers')
   await page.getByRole('button', { name: 'Make a passkey' }).click()
   await expect(page.getByRole('heading', { name: 'Nodes' })).toBeVisible()
@@ -65,8 +65,12 @@ test('first owner, nodes, a broken one, a run, stop a run, and it is in the reco
 
   const { runs } = await page.evaluate(async () => (await fetch('/api/nodes/harbor-books-main/runs?status=running')).json()) as { runs: { id: string }[] }
   await page.goto(`/nodes/harbor-books-main/runs/${runs[0]!.id}`)
+  // Five changes a moment ago, so this one needs the passkey
+  await owner.query(`INSERT INTO actions (id, person_id, node_id, request, shown, risky, loosens, state, expires_at, confirmed_at)
+    SELECT 'made-up-' || i, p.id, 'harbor-books-main', '{"type": "tool.set"}', '{}', false, false, 'done', now(), now() FROM people p, generate_series(1, 5) i`)
   await page.getByRole('button', { name: 'Stop this run' }).click()
   const dialog = page.getByRole('dialog', { name: 'Stop this run' })
+  await expect(dialog).toContainText('You made 5 changes in the last 10 minutes, so each further one needs your passkey.')
   await dialog.getByRole('textbox').fill('The customer asked for it on a call')
   await dialog.getByRole('button', { name: 'Stop this run' }).click()
   await expect(page.getByRole('dialog')).toContainText('Done.')

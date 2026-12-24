@@ -74,11 +74,22 @@ test('a risky action asks for the passkey first', async ({ page }) => {
   await page.evaluate(async () => {
     await navigator.credentials.create({ publicKey: { challenge: new Uint8Array(32), rp: { name: 'x', id: 'localhost' }, user: { id: new Uint8Array([1]), name: 'sam', displayName: 'Sam' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { residentKey: 'required' } } })
   })
+  await expect(dialog).toContainText('You made 5 changes in the last 10 minutes, so each further one needs your passkey.')
   await dialog.getByRole('textbox').fill(reason)
   await dialog.getByRole('button', { name: 'Stop this run' }).click()
   await expect(page.getByRole('dialog')).toContainText('Done.')
+  expect(mock.bodies['POST /auth/again/options']).toEqual({ for: { action: 'action_1' } })
   const order = mock.calls.filter((c) => c.includes('/auth/again') || c.endsWith('/confirm'))
   expect(order).toEqual(['POST /auth/again/options', 'POST /auth/again/verify', 'POST /actions/action_1/confirm'])
+})
+
+test('needed only since the confirm: says why, and does nothing yet', async ({ page }) => {
+  const { mock, dialog } = await open(page, { confirm: 'passkey_needed_once' })
+  await dialog.getByRole('textbox').fill(reason)
+  await dialog.getByRole('button', { name: 'Stop this run' }).click()
+  await expect(dialog).toContainText('You made 5 changes in the last 10 minutes, so each further one needs your passkey.')
+  await expect(dialog.getByRole('alert')).toHaveText('Nothing was done yet. Press the button again to use your passkey.')
+  expect(confirms(mock.calls)).toBe(1)
 })
 
 test('a cancelled passkey does nothing', async ({ page }) => {

@@ -10,12 +10,21 @@ export class Failure extends Error {
   }
 }
 
+// Only what somebody does here keeps the session open. A page that is left alone still asks for news, and says so.
+let touched = true
+for (const event of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(event, () => { touched = true }, { capture: true, passive: true })
+function byItself() {
+  const auto = !touched
+  touched = false
+  return auto
+}
+
 /** A GET without `body`, a POST with one. */
 export async function api<T>(path: string, body?: unknown): Promise<T> {
   let res: Response
   try {
     res = await fetch(`/api${path}`, body === undefined
-      ? { headers: { Accept: 'application/json' } }
+      ? { headers: { Accept: 'application/json', ...(byItself() ? { 'X-Control-Auto': '1' } : {}) } }
       : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Control': '1' }, body: JSON.stringify(body) })
   } catch {
     throw new Failure(0, 'network', 'No answer from Control.')

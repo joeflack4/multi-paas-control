@@ -66,7 +66,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
         effects: ['The run ends within a few seconds.', 'What it already did stays done.', 'The user sees that the run was stopped.'],
         before: run.status === 'running' ? 'Running' : 'Waiting for approval', after: 'Stopped',
         warnings: previews > 1 ? ['The run is now waiting on another tool.'] : [],
-        passkey: !!options.passkey, expires_at: new Date(Date.now() + 300_000).toISOString(),
+        passkey: !!options.passkey, passkey_why: options.passkey ? 'You made 5 changes in the last 10 minutes, so each further one needs your passkey' : null, expires_at: new Date(Date.now() + 300_000).toISOString(),
       }
       return ok(preview)
     }
@@ -75,7 +75,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
       const action = actions.get(confirm[1]!)
       if (!action || action.type !== 'run.stop') return fail(404, 'not_found', 'There is no such action.')
       if (changed) { changed = false; return fail(409, 'changed', 'The node changed since the preview.') }
-      if (again) { again = false; return fail(403, 'passkey_needed', 'Use your passkey again.') }
+      if (again) { again = false; return fail(403, 'passkey_needed', 'You made 5 changes in the last 10 minutes, so each further one needs your passkey.') }
       if (options.confirm === 'expired') return fail(409, 'expired', 'This preview expired.')
       actions.delete(confirm[1]!)
       const state: ActionResult['state'] = options.confirm === 'unsure' ? 'unsure' : options.confirm === 'refused' ? 'refused' : 'done'
