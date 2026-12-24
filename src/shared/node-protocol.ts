@@ -22,7 +22,10 @@ export const Can = z.enum(['agents', 'limits', 'runs', 'metrics', 'changes', 'ch
 
 export const Connection = z.object({ mode: ConnectionMode, text: z.boolean(), since: at.nullable(), by: name.nullable() })
 
-export const Pause = z.object({ agent: name.nullable(), since: at, by: name, reason: words.nullable() })
+/** Who did something: a person or program at the client, somebody in Control, or the node itself. */
+export const Via = z.enum(['client', 'control', 'node'])
+/** `reason` is what a person wrote about the pause, for others to read. */
+export const Pause = z.object({ agent: name.nullable(), since: at, by: name, via: Via, reason: words.nullable() })
 
 export const LimitName = z.enum(['model_calls_per_run', 'usd_per_run', 'usd_per_day', 'usd_per_day_per_company', 'runs_per_minute'])
 /** `value` holds now. `file_value` is what the node was deployed with. Control can't go above `ceiling`. */
@@ -43,6 +46,7 @@ export const Status = z.object({
 export const RunLine = z.object({
   id: z.string().regex(/^[0-9a-f]{32}$/), org_id: name, user_id: name, agent: name, agent_version: name, model: name,
   status: RunStatus, reason_code: ReasonCode.nullable(), outcome: name.nullable(), confirmed: z.boolean().nullable(),
+  stopping: z.boolean(), // Somebody asked it to stop, and it hasn't yet
   waiting_for: name.nullable(), // The tool that a person has to decide about
   model_calls: count, tokens_in: count, tokens_out: count, cost_usd: usd, created_at: at, updated_at: at, ended_at: at.nullable(),
 })
@@ -51,7 +55,7 @@ export const Runs = z.object({ runs: z.array(RunLine).max(100), next: z.string()
 /** Steps without text. `*_chars` tell how long the left-out text is. */
 export const Step = z.object({
   n: count, at, kind: z.enum(['scope', 'model', 'tool', 'approval', 'finish', 'other']).catch('other'),
-  tool: name.nullable(), rule: words.nullable(), refused: z.boolean().nullable(), approved: z.boolean().nullable(), by: name.nullable(),
+  tool: name.nullable(), rule: words.nullable(), refused: z.boolean().nullable(), approved: z.boolean().nullable(), by: name.nullable(), via: Via.nullable(),
   outcome: name.nullable(), tokens_in: count.nullable(), tokens_out: count.nullable(), cost_usd: usd.nullable(), ms: count.nullable(),
   arguments_chars: count.nullable(), result_chars: count.nullable(), text_chars: count.nullable(), error: z.boolean().nullable(),
 })
@@ -80,16 +84,16 @@ export const Limits = z.object({ limits: z.array(Limit).max(50) })
 export const Metrics = z.object({
   bucket: z.enum(['hour', 'day']),
   points: z.array(z.object({
-    at, done: count, failed: count, stopped: count, refused: count, cost_usd: usd, tokens_in: count, tokens_out: count,
+    at, done: count, /** Those of `done` with the outcome `refused` */ refused: count, failed: count, stopped: count, cost_usd: usd, tokens_in: count, tokens_out: count,
     seconds_p50: z.number().nullable(), seconds_p95: z.number().nullable(), tool_calls: count, tool_failures: count,
   })).max(800),
 })
 
 export const Change = z.object({
   id: name, at, kind: z.enum(['started', 'version', 'limit', 'tool', 'pause', 'resume', 'connection', 'run', 'text', 'other']).catch('other'),
-  by: name, what: words, before: words.nullable(), after: words.nullable(), reason: words.nullable(),
+  by: name, via: Via, what: words, before: words.nullable(), after: words.nullable(), reason: words.nullable(),
 })
-export const Changes = z.object({ changes: z.array(Change).max(200) })
+export const Changes = z.object({ changes: z.array(Change).max(200), next: z.string().max(300).nullable() })
 
 export const Check = z.object({
   checks: z.array(z.object({ name, ok: z.boolean().nullable(), detail: words, ms: count.nullable() })).max(50),
@@ -108,7 +112,7 @@ export const Done = z.object({ ok: z.literal(true), action_id: actionId, result:
 
 export const ErrorCode = z.enum([
   'wrong_pass', 'switched_off', 'changes_off', 'text_off', 'not_found', 'unsupported', 'changed', 'maybe_done',
-  'looser', 'above_ceiling', 'invalid', 'too_many',
+  'looser', 'above_ceiling', 'invalid', 'too_many', 'wrong_state', 'paused', 'paused_by_client', 'node_fault',
 ])
 export const NodeError = z.object({ error: words, code: z.string().max(40), since: at.nullish() })
 

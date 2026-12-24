@@ -1,6 +1,6 @@
 # How Control talks to a node
 
-**Status: proposal 1, 2026-12-23.** The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
+**Status: proposal 2, 2026-12-24.** Changed after the first stand-in was built: see [the end](#changed-since-proposal-1). The agreed version will live in the MultiPaaS repo, with the test cases. This copy then links to it.
 
 Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signature cases that both sides run: [`contract/control-passes.json`](../contract/control-passes.json).
 
@@ -43,7 +43,7 @@ Schemas: [`src/shared/node-protocol.ts`](../src/shared/node-protocol.ts). Signat
 4. `use` is the one that the address needs, and `reason` is there if needed
 5. `jti` wasn't used before. Needed for `text` and `change`
 
-Then it checks what the client allows (403).
+Then, in this order: `switched_off`, `unsupported`, then `changes_off` or `text_off`. An unknown address gets `unsupported` with any right pass, whatever its `use`.
 
 ## What the client allows
 
@@ -67,8 +67,12 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 | 404 | `unsupported` | This node's version doesn't have it. Control hides the button |
 | 409 | `changed` | The state isn't what `expected` said |
 | 409 | `maybe_done` | A retry could repeat a change |
+| 409 | `wrong_state` | Such as stopping a run that ended |
+| 409 | `paused` | A retry while its agent is paused |
+| 403 | `paused_by_client` | Control can't resume what the client paused |
 | 422 | `looser`, `above_ceiling`, `invalid` | |
-| 429 | `too_many` | |
+| 429 | `too_many` | A retry above `runs_per_minute`, or more requests than the node wants to answer |
+| 503 | `node_fault` | Such as no database. A node that is down answers whatever its host does |
 
 ## Read (`use: read`)
 
@@ -77,13 +81,18 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 | `GET /status` | Everything for the list and the top of the page, in one answer: version, services with health, connection, `can` (what this version supports), pauses, counts, cost today and limits |
 | `GET /agents` | Agents, versions, pauses, and each tool with `file_mode` and `mode` (what holds now) |
 | `GET /limits` | Each limit: `value`, `file_value`, `ceiling`, and use now |
-| `GET /runs` | Short lines, newest first. Filters: `status`, `agent`, `org`, `reason_code`, `since`, `until`, `limit` (100 at most), `cursor` |
+| `GET /runs` | Short lines, newest first. Filters: `status`, `agent`, `org`, `reason_code`, `since` (inclusive), `until` (not inclusive), `limit` (50, at most 100), `cursor`. An unknown filter: 422 |
 | `GET /runs/{id}` | One run with its steps, **without text** |
 | `GET /metrics?from&to&bucket=hour\|day` | Runs by status, cost, tokens, time taken, tool failures |
-| `GET /changes` | What changed at the node, newest first: started, version, limits, tools, pauses, connection. With who |
+| `GET /changes?cursor` | What changed at the node, newest first: started, version, limits, tools, pauses, connection. With who |
 | `GET /check` | The node tests itself: database, model provider (without a paid call), the app's tools address, clock |
 
-**Without text** means: `message`, `answer`, the model's words, tool arguments and results, evidence details, and free text in `reason` are left out. In their place is their length, such as `"message_chars": 212`. What stays: ids, tool names, statuses, rules, times, tokens, cost and `reason_code`.
+**Without text** means: `message`, `answer`, the model's words, tool arguments and results, evidence details, and a run's own `reason` are left out. The reason that a person writes for a pause or a change isn't text in this sense, and is shown. In their place is their length, such as `"message_chars": 212`. What stays: ids, tool names, statuses, rules, times, tokens, cost and `reason_code`.
+
+- **Who:** `by` is a name to show. `via` says from where: `client`, `control` or `node`. The node also keeps the person's id from the pass.
+- **Days** are in UTC, also for cost limits.
+- **`stopping`** is true while a run was asked to stop and hasn't yet. Its status stays `running`.
+- **Refused runs** have the status `done` and the outcome `refused`. `reason_code` is null.
 
 `reason_code` groups failures: `cost_limit_run`, `cost_limit_day`, `cost_limit_company`, `too_many_steps`, `model_unreachable`, `model_error`, `tool_failed`, `tool_unsure`, `check_failed`, `cut_off`, `stopped_by_person`, `refused`, `other`.
 
@@ -93,20 +102,20 @@ Set at the node by the client: `connection` is `full`, `read` or `off`, and `tex
 
 ## Changes (`use: change`)
 
-Every body has `action_id` (made by Control). Sending the same one again gives the first answer, and does nothing. `expected` is what the person saw: if it's no longer so, 409 `changed`.
+Every body has `action_id` (made by Control). Sending the same one again with the same address and body gives the first answer, and does nothing. With another address or body: 422 `invalid`. Only a change that was made is remembered, so after an error the same `action_id` may be tried again. `expected` is what the person saw: if it's no longer so, 409 `changed`.
 
 | Address | Body, besides `action_id` |
 |---|---|
 | `POST /runs/{id}/stop` | |
 | `POST /runs/{id}/decision` | `approval_id`, `approve` |
 | `POST /runs/{id}/retry` | Starts a new run from the same message, only if the old one `failed` or was `stopped` and no change was made or may have been made. Gives the new run's id |
-| `POST /pause`, `POST /resume` | `agent`, or `null` for all. New runs get a clear refusal. Runs that work already may end. Waiting ones stay |
+| `POST /pause`, `POST /resume` | `agent`, or `null` for all. New runs get a clear refusal. Runs that work already may end. Waiting ones stay. **Control can resume only what Control paused** |
 | `PUT /agents/{agent}/tools/{tool}` | `mode`: `ask`, `off`, or `null` for what the file says. `expected` |
 | `PUT /limits/{name}` | `value`, or `null` for what the file says. At most `ceiling`. `expected` |
 
 Each answers `{"ok": true, "action_id", "result": {...}}`.
 
-**Approving for a client:** the person is Joe, not the client's user. The node keeps `by` as `control:<sub>`.
+**Approving for a client:** the person is Joe, not the client's user. The node keeps `via: control`, with the person's name and id.
 
 ## Events (node to Control)
 
@@ -124,3 +133,11 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 ## Versions
 
 `GET /status` has `protocol: 1`. New fields and addresses may be added to 1. `can` tells Control which it has.
+
+## Changed since proposal 1
+
+- `via` beside `by`: in pauses, steps and changes. `stopping` on runs. `next` on changes.
+- New codes: `wrong_state`, `paused`, `paused_by_client`, `node_fault`.
+- Control can't resume a pause that the client made.
+- An `action_id` used again for something else is refused. Errors aren't remembered.
+- Said clearly: the order of refusals, UTC days, defaults for `GET /runs`, what refused runs look like.
