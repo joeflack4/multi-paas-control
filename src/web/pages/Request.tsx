@@ -138,7 +138,7 @@ export function RequestPage() {
           <div className="statusline"><RequestState state={request.state} /><Payment payment={request.payment} /></div>
           {special ? <Notice tone="warn"><strong>Sensitive data: {SENSITIVE[sent.node!.sensitive_data]}.</strong> Settle the agreements and the kind of database before anything is set up.</Notice> : null}
           <h2>Who</h2>
-          <p className="quiet">As the customer wrote it. Control has checked none of it.</p>
+          <p className="quiet">As the customer wrote it. “Verified” is the site’s word: Control hasn’t checked anything itself.</p>
           <Facts items={[
             ['Company', <span className="typed">{sent.company ?? '—'}</span>],
             ['Name', <span className="typed">{sent.contact_name ?? '—'}</span>],
