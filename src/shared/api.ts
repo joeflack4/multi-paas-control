@@ -45,7 +45,7 @@ export interface NodeLine {
 // GET /api/nodes/:node/runs/:run -> Run
 // GET /api/nodes/:node/agents -> Agents        GET /api/nodes/:node/limits -> Limits
 // GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics
-// GET /api/nodes/:node/changes -> {changes: Change[]}      GET /api/nodes/:node/check -> Check
+// GET /api/nodes/:node/changes?cursor -> {changes: Change[], next: string | null}      GET /api/nodes/:node/check -> Check
 // POST /api/nodes/:node/runs/:run/text  {reason} -> RunText     Needs may_read_text. Is in the record
 
 /** Two steps for everything that reaches a node, a key, a person's rights or hosting. */
