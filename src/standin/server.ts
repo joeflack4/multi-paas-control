@@ -1,4 +1,4 @@
-/** Made-up nodes on one local port, at /<node id>/control/v1/. Test helpers are at /_test/<node id>/, without a pass. */
+/** Made-up nodes on one port, at /<node id>/control/v1/. Test helpers, only if asked for, are at /_test/<node id>/, without a pass. */
 import { readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -6,7 +6,7 @@ import express, { type ErrorRequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { ConnectionMode, EventType, NodeEvents, ReasonCode } from '../shared/node-protocol.ts'
 import { NODE_IDS, makeNode, makeRun, newestFirst, step } from './data.ts'
-import { eventKeys, publicKeys, sender, type Sending } from './events.ts'
+import { eventKeys, publicKeys, sender, type EventKey, type Sending } from './events.ts'
 import { ROUTES, advance, emit, end, fail, newNode, ok, record, watchLimits, type Answer, type Node } from './node.ts'
 import { checkPass } from './pass.ts'
 
@@ -16,6 +16,10 @@ export type Keys = Record<string, Record<string, string>>
 export interface StandinOptions {
   /** 0 picks a free one. */
   port: number
+  /** Where to listen. Only this computer if left out. */
+  host?: string
+  /** `/_test/`, which needs no pass. Off unless asked for. */
+  testHelpers?: boolean
   /** The keys, or the path of a JSON file with them, which is read again when it changes. */
   keys: Keys | string | (() => Keys)
   /** Milliseconds. */
@@ -28,9 +32,12 @@ export interface StandinOptions {
   events?: Sending
   /** Where the keys for events are kept. Without it they are new each time. */
   eventKeyDir?: string
+  /** The keys for events, when nothing on disk lasts. Used instead of the folder. */
+  eventKeys?: Map<string, EventKey>
 }
 
 const SLEEPER = 'tidy-homes-main'
+export const MADE_UP = 'Made-up data. These are the demo nodes of MultiPaaS Control: no real client, person or node is behind them.'
 const Keys = z.record(z.string(), z.record(z.string(), z.string()))
 
 function keyFile(path: string): () => Keys {
@@ -62,9 +69,9 @@ const Helpers = {
   event: z.strictObject({ type: EventType, data: NodeEvents.shape.events.element.shape.data.default({}) }),
 }
 
-export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, textMark, events, eventKeyDir }: StandinOptions) {
+export async function startStandin({ port, host = '127.0.0.1', testHelpers = false, keys, now = Date.now, wakeMs = 6000, textMark, events, eventKeyDir, eventKeys: given }: StandinOptions) {
   const allKeys = typeof keys === 'string' ? keyFile(keys) : typeof keys === 'function' ? keys : () => keys
-  const signing = eventKeys(NODE_IDS, eventKeyDir)
+  const signing = given ?? eventKeys(NODE_IDS, eventKeyDir)
   const closed = new AbortController()
   const senders = new Map(events ? NODE_IDS.map((id) => [id, sender(id, signing.get(id)!, events, now, closed.signal)]) : [])
   const fresh = (id: string): Running => {
@@ -152,7 +159,10 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
 
   app.use(async (req, res) => {
     const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
-    if (req.originalUrl.startsWith('/_test/')) return send(res, helper(req.originalUrl, req, raw))
+    res.set({ 'X-Robots-Tag': 'noindex', 'X-Content-Type-Options': 'nosniff' })
+    if (req.method === 'GET' && req.path === '/') return res.type('text/plain').send(`${MADE_UP}\n`)
+    if (req.method === 'GET' && req.path === '/robots.txt') return res.type('text/plain').send('User-agent: *\nDisallow: /\n')
+    if (testHelpers && req.originalUrl.startsWith('/_test/')) return send(res, helper(req.originalUrl, req, raw))
     const [, id, path] = /^\/([a-z0-9-]+)(\/control\/.*)$/.exec(req.originalUrl) ?? []
     const running = nodes.get(id ?? '')
     if (!id || !path || !running) return send(res, notFound())
@@ -214,7 +224,7 @@ export async function startStandin({ port, keys, now = Date.now, wakeMs = 6000, 
   const server = createServer(app)
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(port, '127.0.0.1', resolve)
+    server.listen(port, host, resolve)
   })
   const address = server.address() as { port: number }
   // A node is awake when something happens on it, so runs end and are reported without being asked

@@ -1,9 +1,16 @@
-# DRAFT, never run. Puts Control on Cloud Run. Read docs/going-online.md first.
+# Puts Control (two services: for people, and the intake) and the demo nodes on Cloud Run. Read docs/going-online.md first.
 # It only starts by hand, and stops at once unless the repository variable CONTROL_DEPLOY is "on".
-# Migrations are not run here: the database owner's password never goes to GitHub or to the service.
+# The names come from repository variables, which scripts/setup-online.sh sets. Migrations are not run here: the database
+# owner's password never goes to GitHub or to the services.
 name: Deploy
 on:
   workflow_dispatch:
+    inputs:
+      service:
+        description: What to deploy
+        type: choice
+        options: [all, control, intake, demo-nodes]
+        default: all
 permissions:
   contents: read
 concurrency:
@@ -34,42 +41,112 @@ jobs:
       contents: read
       id-token: write
     env:
+      TARGET: ${{ inputs.service }}
       PROJECT: ${{ vars.CONTROL_GCP_PROJECT_ID }}
       REGION: ${{ vars.CONTROL_GCP_REGION }}
+      REPOSITORY: ${{ vars.CONTROL_IMAGE_REPOSITORY }}
+      SERVICE: ${{ vars.CONTROL_SERVICE }}
       RUNTIME_SA: ${{ vars.CONTROL_GCP_RUNTIME_SA }}
       ORIGIN: ${{ vars.CONTROL_ORIGIN }}
+      SECRET_DATABASE_URL: ${{ vars.CONTROL_SECRET_DATABASE_URL }}
+      SECRET_INTAKE_DATABASE_URL: ${{ vars.CONTROL_SECRET_INTAKE_DATABASE_URL }}
+      SECRET_KEY: ${{ vars.CONTROL_SECRET_KEY }}
+      INTAKE_SERVICE: ${{ vars.CONTROL_INTAKE_SERVICE }}
+      INTAKE_RUNTIME_SA: ${{ vars.CONTROL_GCP_INTAKE_RUNTIME_SA }}
+      INTAKE_URL: ${{ vars.CONTROL_INTAKE_URL }}
+      DEMO_SERVICE: ${{ vars.CONTROL_DEMO_SERVICE }}
+      DEMO_RUNTIME_SA: ${{ vars.CONTROL_GCP_DEMO_RUNTIME_SA }}
+      DEMO_URL: ${{ vars.CONTROL_DEMO_URL }}
+      DEMO_STANDIN_KEYS: ${{ vars.CONTROL_DEMO_STANDIN_KEYS }}
+      SECRET_DEMO_EVENT_KEYS: ${{ vars.CONTROL_SECRET_DEMO_EVENT_KEYS }}
     steps:
       - name: Check that the settings are there
         env:
           WIF: ${{ vars.CONTROL_GCP_WIF_PROVIDER }}
           DEPLOYER_SA: ${{ vars.CONTROL_GCP_DEPLOYER_SA }}
         run: |
-          for name in PROJECT REGION RUNTIME_SA ORIGIN WIF DEPLOYER_SA; do
-            if [ -z "${!name}" ]; then echo "::error::A repository variable is missing: $name (see docs/going-online.md)"; exit 1; fi
+          names="PROJECT REGION REPOSITORY ORIGIN WIF DEPLOYER_SA"
+          case "$TARGET" in all | control) names="$names SERVICE RUNTIME_SA SECRET_DATABASE_URL SECRET_KEY" ;; esac
+          case "$TARGET" in all | intake) names="$names INTAKE_SERVICE INTAKE_RUNTIME_SA INTAKE_URL SECRET_INTAKE_DATABASE_URL" ;; esac
+          case "$TARGET" in all | demo-nodes) names="$names INTAKE_URL DEMO_SERVICE DEMO_RUNTIME_SA DEMO_URL DEMO_STANDIN_KEYS SECRET_DEMO_EVENT_KEYS" ;; esac
+          for name in $names; do
+            if [ -z "${!name}" ]; then echo "::error::A repository variable is missing for: $name (see docs/going-online.md)"; exit 1; fi
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
+      # The workflow has no way into the database. So it asks that somebody has said: migrate has run with these files
+      - name: Stop unless the database was brought up to date first
+        if: inputs.service != 'demo-nodes'
+        env:
+          MIGRATED: ${{ vars.CONTROL_MIGRATED }}
+        run: |
+          if [ "$MIGRATED" != "$(scripts/schema_id.sh)" ]; then
+            echo "::error::Run migrate first, then set the repository variable CONTROL_MIGRATED (docs/going-online.md, Later versions)"; exit 1
+          fi
+      # Built before the sign-in to Google: whatever runs during a build finds no credentials of Google's
+      - name: Build the images
+        run: |
+          set -euo pipefail
+          BASE="$REGION-docker.pkg.dev/$PROJECT/$REPOSITORY"
+          echo "CONTROL_IMAGE=$BASE/control:$GITHUB_SHA" >> "$GITHUB_ENV"
+          echo "DEMO_IMAGE=$BASE/demo-nodes:$GITHUB_SHA" >> "$GITHUB_ENV"
+          if [ "$TARGET" != demo-nodes ]; then docker build -t "$BASE/control:$GITHUB_SHA" .; fi
+          case "$TARGET" in all | demo-nodes) docker build -f demo-nodes.Dockerfile -t "$BASE/demo-nodes:$GITHUB_SHA" . ;; esac
       # Keyless sign-in: GitHub's short-lived token is exchanged for Google credentials. No key is stored
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: ${{ vars.CONTROL_GCP_WIF_PROVIDER }}
           service_account: ${{ vars.CONTROL_GCP_DEPLOYER_SA }}
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-      - name: Build and push the image
+      - name: Push the images
         run: |
           set -euo pipefail
-          IMAGE="$REGION-docker.pkg.dev/$PROJECT/control/control:$GITHUB_SHA"
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
-          docker build -t "$IMAGE" .
-          docker push "$IMAGE"
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
-      # One instance: the limits on tries are counted in memory. Behind Google's sign-in gate (IAP), so strangers don't reach the app
-      - name: Deploy
+          if [ "$TARGET" != demo-nodes ]; then docker push "$CONTROL_IMAGE"; fi
+          case "$TARGET" in all | demo-nodes) docker push "$DEMO_IMAGE" ;; esac
+      # Who may open a service was set once by scripts/setup-online.sh: the deployer can't change that.
+      # The intake: what nodes and the public site send to. It has its own identity, which reads its one secret and no other.
+      # One proxy, here and below: Cloud Run's front end adds the sender's address at the end of X-Forwarded-For
+      - name: Deploy the intake
+        if: inputs.service == 'all' || inputs.service == 'intake'
         run: |
           set -euo pipefail
-          gcloud run deploy control --image "$IMAGE" --project "$PROJECT" --region "$REGION" \
-            --service-account "$RUNTIME_SA" --no-allow-unauthenticated --iap \
-            --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --port 8080 \
-            --set-env-vars "CONTROL_ORIGIN=$ORIGIN,CONTROL_TRUSTED_PROXIES=1" \
-            --set-secrets "CONTROL_DATABASE_URL=control-database-url:latest,CONTROL_KEY_ENCRYPTION_KEY=control-key-encryption-key:latest" \
+          gcloud run deploy "$INTAKE_SERVICE" --image "$CONTROL_IMAGE" --project "$PROJECT" --region "$REGION" \
+            --service-account "$INTAKE_RUNTIME_SA" --no-iap --ingress all \
+            --min-instances 0 --max-instances 2 --concurrency 20 --cpu 1 --memory 512Mi --port 8080 \
+            --set-env-vars "CONTROL_PART=intake,CONTROL_TRUSTED_PROXIES=1" \
+            --set-secrets "CONTROL_INTAKE_DATABASE_URL=$SECRET_INTAKE_DATABASE_URL:latest" \
             --quiet
+      # For people. One instance: the limits on tries are counted in memory
+      - name: Deploy Control
+        if: inputs.service == 'all' || inputs.service == 'control'
+        run: |
+          set -euo pipefail
+          gcloud run deploy "$SERVICE" --image "$CONTROL_IMAGE" --project "$PROJECT" --region "$REGION" \
+            --service-account "$RUNTIME_SA" --no-iap --ingress all \
+            --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --port 8080 \
+            --set-env-vars "CONTROL_PART=app,CONTROL_ORIGIN=$ORIGIN,CONTROL_TRUSTED_PROXIES=1" \
+            --set-secrets "CONTROL_DATABASE_URL=$SECRET_DATABASE_URL:latest,CONTROL_KEY_ENCRYPTION_KEY=$SECRET_KEY:latest" \
+            --quiet
+      # One instance: the nodes' state is in memory
+      - name: Deploy the demo nodes
+        if: inputs.service == 'all' || inputs.service == 'demo-nodes'
+        run: |
+          set -euo pipefail
+          # A file, as the keys are JSON with commas
+          jq -n --arg keys "$DEMO_STANDIN_KEYS" --arg url "$INTAKE_URL" '{STANDIN_KEYS: $keys, CONTROL_URL: $url, STANDIN_EVENTS: "1"}' > "$RUNNER_TEMP/env.json"
+          gcloud run deploy "$DEMO_SERVICE" --image "$DEMO_IMAGE" --project "$PROJECT" --region "$REGION" \
+            --service-account "$DEMO_RUNTIME_SA" --no-iap --ingress all \
+            --min-instances 0 --max-instances 1 --cpu 1 --memory 512Mi --port 8080 \
+            --env-vars-file "$RUNNER_TEMP/env.json" \
+            --set-secrets "STANDIN_EVENT_KEYS=$SECRET_DEMO_EVENT_KEYS:latest" \
+            --quiet
+      - name: Check the intake's live address
+        if: inputs.service == 'all' || inputs.service == 'intake'
+        run: scripts/check_live.sh intake "$INTAKE_URL" || { echo "::error::The live intake failed the check above"; exit 1; }
+      - name: Check Control's live address
+        if: inputs.service == 'all' || inputs.service == 'control'
+        run: scripts/check_live.sh app "$ORIGIN" || { echo "::error::The live Control failed the check above. Switch it off if in doubt - scripts/setup-online.sh --undo-help"; exit 1; }
+      - name: Check the demo nodes' live address
+        if: inputs.service == 'all' || inputs.service == 'demo-nodes'
+        run: scripts/check_live.sh demo-nodes "$DEMO_URL" || { echo "::error::The live demo nodes failed the check above"; exit 1; }

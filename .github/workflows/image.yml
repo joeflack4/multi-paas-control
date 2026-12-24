@@ -1,4 +1,4 @@
-# Builds the container and tries it against a Postgres, with made-up settings. It is pushed nowhere and deploys nothing.
+# Builds both containers and tries them, with made-up settings. It is pushed nowhere and deploys nothing.
 name: Image
 on:
   pull_request:
@@ -20,3 +20,6 @@ jobs:
         with: { persist-credentials: false }
       - run: docker build -t control .
       - run: scripts/check_image.sh control "${{ job.services.postgres.id }}"
+      # The demo nodes, the second service
+      - run: docker build -f demo-nodes.Dockerfile -t demo-nodes .
+      - run: scripts/check_demo_image.sh demo-nodes

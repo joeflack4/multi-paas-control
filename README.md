@@ -24,6 +24,10 @@ CONTROL_DEV=1 npm run control -- add-site-key <kid> <public key>   # Both are pr
 
 Then start the site with `CONTROL_URL=http://localhost:4301`. The made-up nodes send their events there too (`STANDIN_EVENTS=0` turns that off).
 
+The made-up nodes have helpers for trying things, such as a node that is down, at `/_test/<node>/`. They need no pass, so they are off unless you start with `STANDIN_TEST_HELPERS=1`.
+
+**Online:** [going-online.md](docs/going-online.md) puts a demo with made-up data on Cloud Run.
+
 Checks: `npm test`, `npm run typecheck`, `npm run e2e` (pages with made-up answers) and `npm run e2e:real` (pages, server and made-up nodes together).
 
 **Two parts:** `CONTROL_PART=app` serves the pages, `CONTROL_PART=intake` only what the site and the nodes send to. In development one server is both. Which settings each needs is in [the plan](docs/plan.md#security).

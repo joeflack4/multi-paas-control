@@ -122,7 +122,7 @@ test('any type can be sent, and much at once is split', async () => {
 
 test('the keys last over restarts, and sending is off unless asked for', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'standin-'))
-  const run = () => startStandin({ port: 0, keys: {}, eventKeyDir: dir })
+  const run = () => startStandin({ port: 0, keys: {}, eventKeyDir: dir, testHelpers: true })
   const first = await run()
   await first.close()
   const second = await run()

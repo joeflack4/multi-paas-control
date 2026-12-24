@@ -10,7 +10,7 @@ export async function standin(more: Partial<StandinOptions> = {}) {
   const x = publicKey.export({ format: 'jwk' }).x!
   let offset = 0
   const now = () => Date.now() + offset
-  const server = await startStandin({ port: 0, keys: Object.fromEntries(NODE_IDS.map((id) => [id, { a: x }])), now, wakeMs: 20, ...more })
+  const server = await startStandin({ port: 0, keys: Object.fromEntries(NODE_IDS.map((id) => [id, { a: x }])), now, wakeMs: 20, testHelpers: true, ...more })
 
   function pass(node: string, method: string, path: string, body: string, use: string, extra: object = {}) {
     const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
