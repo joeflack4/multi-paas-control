@@ -1,0 +1,77 @@
+/** What the pages and Control's own server say to each other. All under /api, JSON. Errors are `ApiError`. */
+import { z } from 'zod'
+import type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status } from './node-protocol.ts'
+
+export const Role = z.enum(['viewer', 'helper', 'owner'])
+export type Role = z.infer<typeof Role>
+export const ROLE_ORDER: Role[] = ['viewer', 'helper', 'owner']
+
+export interface ApiError { error: string; code: string; fields?: string[] }
+
+/** GET /api/session. `setup`: nobody has an account yet, so a one-time setup link is needed. */
+export interface Session { person: Person | null; setup: boolean; demo: boolean }
+export interface Person { id: string; name: string; role: Role; may_read_text: boolean; may_decide: boolean }
+// Every request that isn't a GET sends the header `X-Control: 1`.
+// POST /api/auth/register/options  {token, name?}  -> WebAuthn options    POST /api/auth/register/verify  {token, response} -> Session
+// POST /api/auth/login/options     {}              -> WebAuthn options    POST /api/auth/login/verify     {response} -> Session
+// POST /api/auth/again/options     {}              -> WebAuthn options    POST /api/auth/again/verify     {response} -> {ok: true}   (before a risky action)
+// POST /api/auth/logout            {}              -> {ok: true}
+
+/**
+ * How Control sees a node. Worked out by the server from its last answer.
+ * unknown: never asked. unreachable: the last try failed. switched_off: by the client.
+ */
+export type NodeState = 'healthy' | 'attention' | 'unhealthy' | 'unreachable' | 'switched_off' | 'unknown'
+export interface NodeLine {
+  id: string; client_id: string; client_name: string; label: string
+  environment: 'production' | 'test'; host: string; region: string | null; database: string
+  state: NodeState; why: string | null // One short line, such as "3 of 8 runs failed since 10:05"
+  status: Status | null // The last answer
+  seen_at: string | null; tried_at: string | null // When it last answered, and when Control last tried
+  switched_off_since: string | null
+}
+// GET  /api/nodes                -> {nodes: NodeLine[]}         Never wakes a node
+// GET  /api/nodes/:node          -> NodeLine                    Never wakes a node
+// POST /api/nodes/:node/refresh  {} -> NodeLine                 Asks the node now. A node that can't be reached is an answer, not an error
+// These ask the node. 502 `unreachable`, 409 `switched_off`, 404 `not_found` or `unsupported`:
+// GET /api/nodes/:node/runs?status&agent&org&reason_code&since&until&limit&cursor -> {runs: RunLine[], next: string | null}
+// GET /api/nodes/:node/runs/:run -> Run
+// GET /api/nodes/:node/agents -> Agents        GET /api/nodes/:node/limits -> Limits
+// GET /api/nodes/:node/metrics?range=24h|7d|30d -> Metrics
+// GET /api/nodes/:node/changes -> {changes: Change[]}      GET /api/nodes/:node/check -> Check
+// POST /api/nodes/:node/runs/:run/text  {reason} -> RunText     Needs may_read_text. Is in the record
+
+/** Two steps for everything that reaches a node, a key, a person's rights or hosting. */
+export const ActionRequest = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('run.stop'), node_id: z.string(), run_id: z.string() }),
+  z.strictObject({ type: z.literal('run.decide'), node_id: z.string(), run_id: z.string(), approval_id: z.string(), approve: z.boolean() }),
+  z.strictObject({ type: z.literal('run.retry'), node_id: z.string(), run_id: z.string() }),
+  z.strictObject({ type: z.literal('agent.pause'), node_id: z.string(), agent: z.string().nullable() }),
+  z.strictObject({ type: z.literal('agent.resume'), node_id: z.string(), agent: z.string().nullable() }),
+  z.strictObject({ type: z.literal('tool.set'), node_id: z.string(), agent: z.string(), tool: z.string(), mode: z.enum(['ask', 'off']).nullable() }),
+  z.strictObject({ type: z.literal('limit.set'), node_id: z.string(), limit: z.string(), value: z.number().positive().nullable() }),
+])
+export type ActionRequest = z.infer<typeof ActionRequest>
+/** POST /api/actions/preview {action: ActionRequest} -> ActionPreview. Changes nothing. */
+export interface ActionPreview {
+  id: string
+  title: string // "Stop this run"
+  effects: string[] // What will happen, in plain words
+  before: string | null; after: string | null
+  warnings: string[]
+  passkey: boolean // Risky, so the passkey is asked again first (/api/auth/again), unless that was under 5 minutes ago
+  expires_at: string
+}
+/** POST /api/actions/:id/confirm {reason} -> ActionResult. Once, by the same person. 409 `changed`: look again. 403 `passkey_needed`. */
+export interface ActionResult { id: string; state: 'done' | 'refused' | 'unsure'; message: string; result: Record<string, unknown> | null }
+
+/** GET /api/record?node&client&person&kind&before&limit -> {lines: RecordLine[], next: number | null}, newest first */
+export interface RecordLine {
+  n: number; at: string; person: string; kind: string // Such as "action.confirmed", "text.read", "auth.login"
+  node_id: string | null; node_label: string | null; client_id: string | null
+  what: string; reason: string | null; outcome: 'ok' | 'started' | 'refused' | 'failed' | 'unsure'
+}
+/** GET /api/record/check -> are all lines unchanged? */
+export interface RecordCheck { ok: boolean; lines: number; broken_at: number | null }
+
+export type { Agents, Change, Check, Limits, Metrics, Run, RunLine, RunText, Status }

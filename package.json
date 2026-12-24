@@ -8,8 +8,13 @@
     "node": ">=22.12"
   },
   "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "db": "node scripts/db.mjs",
     "contract": "node scripts/make_contract.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "vite build && esbuild src/server/main.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/main.js",
+    "start": "node dist/server/main.js"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",
