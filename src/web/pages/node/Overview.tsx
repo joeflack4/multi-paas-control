@@ -2,6 +2,8 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import type { NodeLine, Overview as Data, Part, TimelineLine } from '../../../shared/api.ts'
+import { own } from '../../../shared/checks.ts'
+import { named, quote } from '../../../shared/quote.ts'
 import { unusualChange } from '../../../shared/unusual.ts'
 import { useSession } from '../../data/auth.ts'
 import { duration, reason, sentence, whole } from '../../data/format.ts'
@@ -12,6 +14,8 @@ import { can } from '../../data/nodes.ts'
 import { Mark, useLimitHidden } from '../../data/view.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { OutcomeBadge } from '../../ui/Badge.tsx'
+import { Boundary } from '../../ui/Boundary.tsx'
+import { Says } from '../../ui/Says.tsx'
 import { ClientTime, Time, useNow } from '../../ui/Time.tsx'
 import { ClientSummary, FindFault } from './CallTools.tsx'
 import { useNodeContext } from './Node.tsx'
@@ -22,12 +26,15 @@ const WHY: Record<string, string> = {
   unreachable: 'The node didn’t answer.', switched_off: 'The client switched this node off.', unsupported: 'This node’s version can’t tell.',
 }
 
+/** So that a fault while it's drawn stays in its own part. */
+const Inside = <T,>({ of, show }: { of: T; show: (value: T) => ReactNode }) => show(of)
+
 /** A part of the overview: its title, and either what it holds or why it can't be told. */
 function Section<T>({ title, part, more, children }: { title: string; part?: Part<T>; more?: ReactNode; children: (value: T) => ReactNode }) {
   return (
     <section aria-label={title}>
       <div className="sectionhead"><h2>{title}</h2>{more}</div>
-      {!part ? <Skeleton rows={2} /> : part.ok ? children(part.value) : <p className="empty">{WHY[part.why] ?? 'This couldn’t be read.'}</p>}
+      {!part ? <Skeleton rows={2} /> : part.ok ? <Boundary on={part}><Inside of={part.value} show={children} /></Boundary> : <p className="empty">{own(WHY, part.why) ?? 'This couldn’t be read.'}</p>}
     </section>
   )
 }
@@ -51,14 +58,16 @@ function Reaches({ node }: { node: NodeLine }) {
   )
 }
 
+/** The node's own words are quoted. What Control did is in ours. */
 function Line({ line, zone }: { line: TimelineLine; zone: string | null }) {
+  const node = line.from === 'node'
   return (
     <li>
       <span className="when"><Time at={line.at} /><ClientTime at={line.at} zone={zone} /></span>
       <div>
-        <p><strong>{line.what}</strong>{line.before !== null && line.after !== null ? <span className="quiet"> {line.before} → {line.after}</span> : null}
+        <p>{node ? <Says>{line.what}</Says> : <strong>{line.what}</strong>}{line.before !== null && line.after !== null ? <span className="quiet"> {node ? named(line.before) : line.before} → {node ? named(line.after) : line.after}</span> : null}
           {line.outcome && line.outcome !== 'ok' ? <> <OutcomeBadge outcome={line.outcome} /></> : null}</p>
-        <p className="quiet">{line.by} · {line.via === 'client' ? 'at the client' : line.via === 'control' ? 'from Control' : 'the node itself'}{line.reason ? ` · ${line.reason}` : ''}</p>
+        <p className="quiet">{node ? named(line.by) : line.by} · {line.via === 'client' ? 'at the client' : line.via === 'control' ? 'from Control' : 'the node itself'}{line.reason ? ` · ${node ? `Why, it says: ${quote(line.reason)}` : line.reason}` : ''}</p>
       </div>
     </li>
   )
@@ -71,7 +80,7 @@ function Changed({ node, data }: { node: NodeLine; data: Data | undefined }) {
     <section aria-label="What changed?">
       <h2>What changed?</h2>
       {!timeline ? <Skeleton rows={3} /> : null}
-      {timeline && !timeline.node.ok ? <p className="quiet">{WHY[timeline.node.why] ?? 'The node’s changes couldn’t be read.'} Only what was done from Control is shown.</p> : null}
+      {timeline && !timeline.node.ok ? <p className="quiet">{own(WHY, timeline.node.why) ?? 'The node’s changes couldn’t be read.'} Only what was done from Control is shown.</p> : null}
       {timeline && !lines.length ? <p className="empty">No changes are known.</p> : null}
       {lines.length ? (
         <ul className="timeline">
@@ -142,10 +151,10 @@ export function Overview() {
   const gone = node.state === 'unreachable'
   return (
     <>
-      <FindFault key={node.id} node={node} />
+      <Boundary what="Find the fault"><FindFault key={node.id} node={node} /></Boundary>
       {overview.error ? <ErrorBox error={overview.error} onRetry={() => void overview.refetch()} /> : null}
-      <Reaches node={node} />
-      <Changed node={node} data={data} />
+      <Boundary on={node}><Reaches node={node} /></Boundary>
+      <Boundary on={data}><Changed node={node} data={data} /></Boundary>
       {gone ? <p className="empty">Runs can’t be read while the node doesn’t answer. Press “Check now” to try again.</p> : off || !can(node, 'runs') ? <NoRuns node={node} /> : (
         <>
           <Section title="Failures, last 24 hours" part={data?.failures} more={<Link to="runs?status=failed&time=24h">All of these</Link>}>
@@ -193,7 +202,7 @@ export function Overview() {
                     <tr key={w.id}>
                       <td className="title"><Link to={`runs/${w.id}`}><code>{w.id.slice(0, 8)}</code></Link></td>
                       <td data-label="Waits to">{w.tool ? <>Approve <code>{w.tool}</code></> : '—'}</td>
-                      <td data-label="Agent">{w.agent}</td>
+                      <td data-label="Agent">{named(w.agent)}</td>
                       <td data-label="For"><Waited since={w.since} /></td>
                     </tr>
                   ))}
@@ -207,7 +216,7 @@ export function Overview() {
         <Section title="Limits and cost" part={data?.limits}>
           {(limits) => (
             <Facts items={limits.map((l) => {
-              const [label, format] = LIMITS[l.name] ?? [l.name, whole]
+              const [label, format] = own(LIMITS, l.name) ?? [l.name, whole]
               const share = l.used === null || l.value <= 0 ? 0 : l.used / l.value
               return [label, <>
                 {l.used === null ? `At most ${format(l.value)}` : `${format(l.used)} of ${format(l.value)}`}
@@ -218,8 +227,8 @@ export function Overview() {
           )}
         </Section>
       )}
-      <CanDo node={node} />
-      <ViewSection key={`view-${node.id}`} node={node} />
+      <Boundary on={node}><CanDo node={node} /></Boundary>
+      <Boundary what="What the client sees" on={node}><ViewSection key={`view-${node.id}`} node={node} /></Boundary>
       <ClientSummary key={`summary-${node.id}`} node={node} />
     </>
   )

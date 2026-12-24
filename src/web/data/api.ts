@@ -1,4 +1,5 @@
 import type { ApiError } from '../../shared/api.ts'
+import { own } from '../../shared/checks.ts'
 
 export class Failure extends Error {
   status: number
@@ -57,4 +58,4 @@ const WORDS: Record<string, string> = {
 }
 
 export const plainWords = (error: unknown): string =>
-  error instanceof Failure ? (WORDS[error.code] ?? error.message) : 'Something went wrong on this page.'
+  error instanceof Failure ? (own(WORDS, error.code) ?? error.message) : 'Something went wrong on this page.'

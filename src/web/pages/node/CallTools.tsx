@@ -30,7 +30,7 @@ function Result({ node, faults }: { node: NodeLine; faults: Faults }) {
         </ol>
       ) : <p className="empty">Nothing wrong found. Ask the client for a time and a user, and look at that run.</p>}
       <p className="quiet">
-        Checked <Time at={faults.checked_at} />.{faults.not_checked.length ? ` Not checked, the node gave no answer to it: ${faults.not_checked.join(', ')}.` : ''}
+        Checked <Time at={faults.checked_at} />.{faults.not_checked.length ? ` Not checked, because the node doesn’t have it or gave no answer in time: ${faults.not_checked.join(', ')}.` : ''}
       </p>
     </>
   )

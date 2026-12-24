@@ -1,14 +1,17 @@
 import { useEffect, useRef } from 'react'
-import { Link, NavLink, Outlet, useOutletContext, useParams } from 'react-router'
+import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router'
 import type { NodeLine } from '../../../shared/api.ts'
+import { named } from '../../../shared/quote.ts'
 import { sentence, whole } from '../../data/format.ts'
 import { useNode, useRefresh } from '../../data/nodes.ts'
 import { Mark, useHidden } from '../../data/view.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { Badge, StateBadge } from '../../ui/Badge.tsx'
+import { Boundary } from '../../ui/Boundary.tsx'
 import { CallControls } from '../../ui/Calls.tsx'
 import { Cost } from '../../ui/Cost.tsx'
 import { Hint } from '../../ui/Hint.tsx'
+import { Says } from '../../ui/Says.tsx'
 import { Time } from '../../ui/Time.tsx'
 import { ConnectionWords } from '../Nodes.tsx'
 import { NodeBanners } from './Banners.tsx'
@@ -62,12 +65,12 @@ function Top({ node }: { node: NodeLine }) {
           <ul className="services" aria-label="Services">
             {status.services.map((service) => (
               <li key={service.name}>
-                <span><strong>{service.name}</strong> <span className="quiet">{service.kind}</span></span>
+                <span><strong>{named(service.name)}</strong> <span className="quiet">{service.kind}</span></span>
                 <Badge tone={service.health === 'healthy' ? 'good' : service.health === 'unhealthy' ? 'bad' : 'off'}
                   icon={service.health === 'healthy' ? 'check' : service.health === 'unhealthy' ? 'cross' : 'question'}>
                   {sentence(service.health)}
                 </Badge>
-                {service.detail ? <span className="sub">{service.detail}</span> : null}
+                {service.detail ? <span className="sub"><Says>{service.detail}</Says></span> : null}
               </li>
             ))}
           </ul>
@@ -90,6 +93,7 @@ function Top({ node }: { node: NodeLine }) {
 
 export function NodePage() {
   const { node: id = '' } = useParams()
+  const { pathname } = useLocation()
   const node = useNode(id)
   return (
     <>
@@ -103,11 +107,11 @@ export function NodePage() {
             </p>
           </div>
           <CallControls clientId={node.data.client_id} clientName={node.data.client_name} nodeId={node.data.id} />
-          <Top key={id} node={node.data} />
+          <Boundary what="The state of the node" on={node.data}><Top key={id} node={node.data} /></Boundary>
           <nav className="tabs" aria-label="Parts of this node">
             {TABS.map((tab) => <NavLink key={tab.to} to={tab.to} end={tab.end}>{tab.label}</NavLink>)}
           </nav>
-          <Outlet context={node.data} />
+          <Boundary on={`${pathname} ${node.dataUpdatedAt}`}><Outlet context={node.data} /></Boundary>
         </>
       ) : null}
       {node.isPending ? <Skeleton rows={6} /> : null}

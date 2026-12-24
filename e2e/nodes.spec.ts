@@ -1,3 +1,4 @@
+import { quote } from '../src/shared/quote.ts'
 import { expect, noSidewaysScroll, serve, test } from './helpers.ts'
 
 test('the list: worst first, filter, check now, and no refresh by itself', async ({ page }) => {
@@ -143,9 +144,9 @@ test('one run, step by step, without its text', async ({ page }) => {
   await expect(page.getByText('Message, 212 characters')).toBeVisible()
   const steps = page.locator('ol.steps li')
   await expect(steps).toHaveCount(5)
-  await expect(steps.nth(3)).toContainText('Approved by Alex Moreno')
+  await expect(steps.nth(3)).toContainText('Approved by “Alex Moreno”')
   await expect(steps.nth(4)).toContainText('Refused by rule')
-  await expect(steps.nth(4)).toContainText('Rule: Refunds only up to the order total')
+  await expect(steps.nth(4)).toContainText('The rule, as the node says: “Refunds only up to the order total')
   await expect(page.getByRole('button', { name: /stop|text/i })).toHaveCount(0)
 })
 
@@ -186,7 +187,7 @@ test('a run that was asked to stop can’t be asked again', async ({ page }) => 
 test('a pause says who made it', async ({ page }) => {
   await serve(page)
   await page.goto('/nodes/tidy-homes-main')
-  await expect(page.getByText('All agents are paused by Jo Park at the client')).toBeVisible()
+  await expect(page.getByText('All agents are paused by “Jo Park” at the client')).toBeVisible()
 })
 
 test('a viewer can only look', async ({ page }) => {
@@ -207,8 +208,8 @@ test('words of a node with line breaks and markup are shown as plain text', asyn
   node.status!.services[0]!.detail = words
   await page.goto('/nodes/tidy-homes-main')
   const plain = 'Closed <b>today</b> <img src=x onerror="document.title=1"> Back on Monday'
-  await expect(page.getByText(`Reason: ${plain}`)).toBeVisible()
-  await expect(page.locator('.services')).toContainText(plain)
+  await expect(page.getByText(`The node says why: ${quote(plain)}`)).toBeVisible()
+  await expect(page.locator('.services')).toContainText(`The node says: ${quote(plain)}`)
   await expect(page.locator('main img, main b')).toHaveCount(0)
   await noSidewaysScroll(page)
 })

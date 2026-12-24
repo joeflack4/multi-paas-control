@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet } from 'react-router'
+import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import type { CallView, Person } from '../../shared/api.ts'
 import { signOut } from '../data/auth.ts'
 import { sentence } from '../data/format.ts'
 import { ErrorBox } from './basics.tsx'
+import { Boundary } from './Boundary.tsx'
 import { CallBar, ViewBanner } from './Calls.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 
@@ -23,6 +24,7 @@ export function DemoMark() {
 }
 
 export function Frame({ person, demo, view }: { person: Person; demo: boolean; view: CallView | null }) {
+  const { key } = useLocation()
   const [error, setError] = useState<unknown>(null)
   const leave = () => { setError(null); signOut().catch(setError) }
   // Never a client's name in a title: titles are kept in the browser's history and suggested in its address bar
@@ -49,8 +51,8 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
         {/* A new key when the view changes, so that nothing that was on screen stays */}
         <div key={view?.client_id ?? ''}>
           {view ? <ViewBanner view={view} /> : null}
-          <CallBar person={person} />
-          <Outlet />
+          <Boundary what="Your call" on={key}><CallBar person={person} /></Boundary>
+          <Boundary what="This page" on={key}><Outlet /></Boundary>
         </div>
       </main>
     </div>

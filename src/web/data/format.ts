@@ -1,3 +1,5 @@
+import { own } from '../../shared/checks.ts'
+
 export function ago(iso: string, now: number): string {
   const seconds = Math.max(0, Math.round((now - Date.parse(iso)) / 1000))
   if (seconds < 45) return 'just now'
@@ -36,4 +38,4 @@ export const REASONS: Record<string, string> = {
   tool_unsure: 'A change may or may not have been made', check_failed: 'A check failed', cut_off: 'Cut off', stopped_by_person: 'Stopped by a person', paused: 'The agent was paused',
   refused: 'Refused', other: 'Other',
 }
-export const reason = (code: string) => REASONS[code] ?? sentence(code)
+export const reason = (code: string) => own(REASONS, code) ?? sentence(code)

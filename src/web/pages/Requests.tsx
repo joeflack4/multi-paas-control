@@ -1,8 +1,10 @@
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useSession } from '../data/auth.ts'
 import { KINDS, SENSITIVE, STATES, useRequests, useSiteKeys } from '../data/requests.ts'
 import type { SiteRequestLine } from '../../shared/api.ts'
-import { ErrorBox, Skeleton } from '../ui/basics.tsx'
+import { quote } from '../../shared/quote.ts'
+import { ErrorBox, More, Notice, Skeleton } from '../ui/basics.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { Badge, type Icon, type Tone } from '../ui/Badge.tsx'
 import { Payment } from '../ui/Payment.tsx'
 import { PublicKeys } from '../ui/PublicKeys.tsx'
@@ -14,6 +16,11 @@ const LOOKS: Record<SiteRequestLine['state'], [Tone, Icon]> = {
 export function RequestState({ state }: { state: SiteRequestLine['state'] }) {
   const [tone, icon] = LOOKS[state]
   return <Badge tone={tone} icon={icon}>{STATES[state]}</Badge>
+}
+
+/** Never silently: a line that is missing here may be a customer who waits. */
+export function Skipped({ count }: { count: number }) {
+  return count ? <Notice tone="warn"><strong>{count === 1 ? '1 request' : `${count} requests`} can’t be shown.</strong> What is kept of {count === 1 ? 'it' : 'them'} makes no sense. Look at the site for new customers.</Notice> : null
 }
 
 function SiteKeys() {
@@ -30,21 +37,33 @@ function SiteKeys() {
 }
 
 export function Requests() {
-  const requests = useRequests()
+  const [params, setParams] = useSearchParams()
+  const state = Object.keys(STATES).find((s) => s === params.get('state')) ?? ''
+  const requests = useRequests(state)
+  const lines = requests.data?.pages.flatMap((page) => page.requests)
+  const skipped = requests.data?.pages.reduce((sum, page) => sum + page.skipped, 0) ?? 0
   return (
     <>
       <div className="head"><h1>Requests</h1><p className="quiet">From the public site, newest first. Nothing starts by itself.</p></div>
-      {requests.error ? <ErrorBox error={requests.error} onRetry={() => void requests.refetch()} /> : null}
+      <div className="filters">
+        <label><span>State</span>
+          <select value={state} onChange={(e) => setParams(e.target.value ? { state: e.target.value } : {}, { replace: true })}>
+            <option value="">Any</option>{Object.entries(STATES).map(([id, words]) => <option key={id} value={id}>{words}</option>)}
+          </select>
+        </label>
+      </div>
+      {requests.error ? <ErrorBox error={requests.error} onRetry={() => void (lines ? requests.fetchNextPage() : requests.refetch())} /> : null}
       {requests.isPending ? <Skeleton rows={6} /> : null}
-      {requests.data && !requests.data.length ? <p className="empty">No requests yet.</p> : null}
-      {requests.data?.length ? (
+      {lines && !lines.length && !skipped ? <p className="empty">{state ? 'No request is in this state.' : 'No requests yet.'}</p> : null}
+      <Skipped count={skipped} />
+      {lines?.length ? (
         <table className="list record">
-          <thead><tr><th>Who</th><th>What</th><th>State</th><th>Payment</th><th>Sensitive data</th><th>Client</th><th>Came</th></tr></thead>
+          <thead><tr><th>Who, as the customer wrote it</th><th>What</th><th>State</th><th>Payment</th><th>Sensitive data</th><th>Client</th><th>Came</th></tr></thead>
           <tbody>
-            {requests.data.map((r) => (
-              <tr key={r.request_id}>
+            {lines.map((r) => (
+              <Boundary key={r.request_id} row={7} what="This request" on={r}><tr>
                 <td className="title">
-                  <Link to={`/requests/${r.request_id}`} className="typed">{r.company ?? r.contact_name ?? r.contact_email}</Link>
+                  <Link to={`/requests/${r.request_id}`} className="typed">{quote(r.company ?? r.contact_name ?? r.contact_email)}</Link>
                   <span className="sub typed">{r.contact_email}{r.contact_email_verified ? '' : ' (not verified)'}</span>
                 </td>
                 <td data-label="What">{KINDS[r.kind]}{r.plan ? <span className="sub typed">{r.plan}</span> : null}</td>
@@ -53,11 +72,12 @@ export function Requests() {
                 <td data-label="Sensitive data">{r.sensitive_data ? SENSITIVE[r.sensitive_data] : '—'}</td>
                 <td data-label="Client">{r.client?.name ?? '—'}</td>
                 <td data-label="Came"><Time at={r.received_at} /></td>
-              </tr>
+              </tr></Boundary>
             ))}
           </tbody>
         </table>
       ) : null}
+      <More has={requests.hasNextPage} busy={requests.isFetchingNextPage} onMore={() => void requests.fetchNextPage()} />
       <SiteKeys />
     </>
   )

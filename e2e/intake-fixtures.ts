@@ -24,7 +24,7 @@ export function request(id: string, more: Partial<SiteRequestFull['contents']> =
   return {
     request_id: id, kind, company, contact_name, contact_email, contact_email_verified, plan, sensitive_data: node?.sensitive_data ?? null, payment, state: 'received', received_at: ago(20), updated_at: ago(20),
     client: null, delete_after: ago(-800 * 1440), deleted_at: null, contents, message: 'We got your request, and will look at it soon.', node_url: null, setup_id: null,
-    payments: payment ? [{ event_id: null, at: ago(20), plan, payment }] : [],
+    payments: payment ? [{ event_id: null, at: ago(20), plan, payment }] : [], payments_next: null,
   }
 }
 
@@ -50,10 +50,17 @@ export function intakeMock() {
   const ok = (body: unknown): Reply => ({ status: 200, body })
   const invalid = (): Reply => ({ status: 422, body: { error: 'Something is missing or wrong.', code: 'invalid' } })
 
-  return (key: string, body: any, options: MockOptions): Reply | null => {
-    if (key === 'GET /requests') return ok({ requests })
-    if (key === 'GET /clients/harbor-books/payments') return ok({ payments: requests[0]!.payments })
-    if (/^GET \/clients\/[^/]+\/payments$/.test(key)) return ok({ payments: [] })
+  return (key: string, body: any, options: MockOptions, q: URLSearchParams): Reply | null => {
+    if (key === 'GET /requests') {
+      const all = [...requests, ...(options.junk ? Array.from({ length: options.junk }, (_, i) => request(i.toString(16).padStart(32, '0'), { company: `Junk ${i}` })) : [])].filter((r) => !q.get('state') || r.state === q.get('state'))
+      const from = q.get('before') ? all.findIndex((r) => r.request_id === q.get('before')) + 1 : 0
+      const page = all.slice(from, from + 50)
+      return ok({ requests: page, next: all.length > from + 50 ? page.at(-1)!.request_id : null, skipped: from ? 0 : options.skipped ?? 0 })
+    }
+    const older = /^GET \/requests\/[0-9a-f]{32}\/payments$/.test(key)
+    if (older) return ok({ payments: [{ event_id: 'f0'.repeat(16), at: ago(9999), plan: 'starter', payment: requests[0]!.payment }], next: null })
+    if (key === 'GET /clients/harbor-books/payments') return ok({ payments: requests[0]!.payments, next: null })
+    if (/^GET \/clients\/[^/]+\/payments$/.test(key)) return ok({ payments: [], next: null })
     if (key === 'GET /site-keys') return ok({ keys: siteKeys })
     if (key === `GET /requests/${GONE_REQUEST}`) return ok({ request_id: GONE_REQUEST, state: 'ready', deleted_at: ago(30), client: { id: 'harbor-books', name: 'Harbor Books' }, setup_id: null } satisfies SiteRequestGone)
     if (key === `POST /site-deletions/${DELETION}/seen`) { deletions.length = 0; return ok({ ok: true }) }
@@ -64,7 +71,7 @@ export function intakeMock() {
     if (found) {
       if (what === 'answer') Object.assign(found, body, { updated_at: new Date().toISOString() })
       if (what === 'client') Object.assign(found, { client: { id: body.client_id, name: body.name ?? 'Tidy Homes' }, delete_after: null })
-      return ok({ ...found })
+      return ok({ ...found, payments_next: options.junk ? 1 : null })
     }
     const step = new RegExp(`^POST /setups/${SETUP}/steps/(\\w+)$`).exec(key)?.[1]
     if (step) {

@@ -9,7 +9,7 @@ test('a request: what a stranger typed is only text, and money that isn\'t real 
   await expect(page.getByRole('row', { name: /Pine Dental/ })).toContainText('STAND-IN: not real money')
   await expect(page.getByRole('row', { name: /Tidy Homes/ })).toContainText('Real money')
   await expect(page.getByRole('row', { name: /Tidy Homes/ })).toContainText('not verified')
-  await page.getByRole('link', { name: 'Pine Dental' }).click()
+  await page.getByRole('link', { name: '“Pine Dental”' }).click()
   await expect(page.locator('blockquote')).toHaveText(NASTY)
   await expect(page.locator('main img, main blockquote a')).toHaveCount(0)
   await expect(page.locator('main')).toContainText('Sensitive data: Health.')
@@ -95,7 +95,7 @@ test('somebody who isn\'t an owner sees all of it, and no buttons for it', async
 test('a new request is on Home, and a client\'s payments on its page', async ({ page }) => {
   await serve(page)
   await page.goto('/')
-  await page.getByRole('link', { name: 'Pine Dental', exact: true }).first().click()
+  await page.getByRole('link', { name: '“Pine Dental”', exact: true }).first().click()
   await expect(page).toHaveURL(new RegExp(`/requests/${REQUEST}$`))
   await page.goto('/clients/harbor-books')
   await expect(page.locator('main')).toContainText('STAND-IN: not real money')

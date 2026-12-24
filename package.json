@@ -18,7 +18,7 @@
     "test": "vitest run",
     "e2e": "playwright test",
     "e2e:real": "vite build --outDir ../../dist/e2e-real && playwright test -c playwright.real.config.ts",
-    "build": "vite build && esbuild src/server/main.ts src/server/cli.ts --bundle --platform=node --format=esm --packages=external --outdir=dist/server",
+    "build": "vite build && esbuild src/server/main.ts src/server/cli.ts --bundle --platform=node --format=esm --packages=external --splitting --outdir=dist/server",
     "start": "node dist/server/main.js"
   },
   "dependencies": {

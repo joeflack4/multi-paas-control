@@ -9,6 +9,7 @@ import { Refused, route } from './http.ts'
 import { listNodes } from './nodes.ts'
 import { addLine } from './record.ts'
 import { readDeletions, readRequests } from './requests.ts'
+import { PAGE } from './caps.ts'
 import { line, lines } from './words.ts'
 
 const viewer = { role: 'viewer' } as const
@@ -65,12 +66,14 @@ export function clientRoutes() {
   return [
     route('get', '/api/home', viewer, z.strictObject({}), async ({ db, only }): Promise<Home> => {
       const nodes = await listNodes(db, only)
+      const gone = only ? null : await readDeletions(db)
+      const requests = only ? null : await readRequests(db, { state: 'received' }, PAGE.home)
       return {
         problems: await readProblems(db, only, true),
         nodes: nodes.filter((n) => n.state !== 'healthy'),
         waiting: nodes.filter((n) => (n.status?.counts.waiting ?? 0) > 0),
-        deletions: only ? null : await readDeletions(db),
-        requests: only ? null : await readRequests(db, { state: 'received' }),
+        deletions: gone?.deletions ?? null, deletions_more: gone?.more ?? false,
+        requests: requests?.requests ?? null, requests_more: !!requests?.next, requests_skipped: requests?.skipped ?? 0,
         calls: await callsWhere(db, `($1::text IS NULL OR k.client_id = $1) AND k.started_at > now() - interval '7 days'`, [only]),
       }
     }),

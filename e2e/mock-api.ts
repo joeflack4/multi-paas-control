@@ -10,6 +10,8 @@ export interface Reply { status: number; body: unknown }
 export interface MockOptions {
   confirm?: 'done' | 'refused' | 'unsure' | 'changed_once' | 'expired' | 'passkey_needed_once'
   passkey?: boolean // The preview says it's risky
+  junk?: number // So many more requests from the site
+  skipped?: number // So many requests that can't be shown
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body })
@@ -24,7 +26,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
   let previews = 0
   let changed = options.confirm === 'changed_once'
   let again = options.confirm === 'passkey_needed_once'
-  const clients = mockClients(world)
+  const clients = mockClients(world, options)
   const acts = actMock(world)
 
   const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo, call_view: world.person ? clients.callView() : null })
@@ -50,7 +52,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     if (key === 'POST /auth/logout') { world.person = null; return ok({ ok: true }) }
     if (!world.person) return fail(401, 'not_signed_in', 'Sign in first.')
 
-    const taken = intake(key, body, options)
+    const taken = intake(key, body, options, q)
     if (taken) return taken
 
     const theirs = clients.handle(key, body) ?? acts.handle(key)

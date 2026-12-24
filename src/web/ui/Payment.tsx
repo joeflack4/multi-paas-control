@@ -1,6 +1,8 @@
-import type { SitePaymentLine, SiteRequestLine } from '../../shared/api.ts'
+import { useState } from 'react'
+import type { SitePayments, SiteRequestLine } from '../../shared/api.ts'
+import { api } from '../data/api.ts'
 import { useClientPayments } from '../data/requests.ts'
-import { ErrorBox } from './basics.tsx'
+import { ErrorBox, More } from './basics.tsx'
 import { Badge } from './Badge.tsx'
 import { Time } from './Time.tsx'
 
@@ -19,9 +21,21 @@ export function Payment({ payment }: { payment: SiteRequestLine['payment'] }) {
   )
 }
 
-export function Payments({ payments }: { payments: SitePaymentLine[] }) {
+/** Newest first. The older ones come from `path`, when they are asked for. */
+export function Payments({ first, path }: { first: SitePayments; path: string }) {
+  const [older, setOlder] = useState<SitePayments | null>(null)
+  const [state, setState] = useState<{ busy: boolean; error?: unknown }>({ busy: false })
+  const next = (older ?? first).next
+  // One that came in between moves the others down, so the same line may come twice
+  const known = new Set(first.payments.map((p) => p.event_id))
+  const payments = [...first.payments, ...(older?.payments ?? []).filter((p) => p.event_id === null || !known.has(p.event_id))]
+  const more = () => {
+    setState({ busy: true })
+    api<SitePayments>(`${path}?skip=${next}`).then((page) => { setOlder({ payments: [...(older?.payments ?? []), ...page.payments], next: page.next }); setState({ busy: false }) }, (error: unknown) => setState({ busy: false, error }))
+  }
   if (!payments.length) return <p className="empty">The site said nothing about payments yet.</p>
   return (
+    <>
     <table className="list record">
       <thead><tr><th>Payment</th><th>Plan</th><th>From</th><th>When</th></tr></thead>
       <tbody>
@@ -35,6 +49,9 @@ export function Payments({ payments }: { payments: SitePaymentLine[] }) {
         ))}
       </tbody>
     </table>
+    {state.error ? <ErrorBox error={state.error} onRetry={more} /> : null}
+    <More has={next !== null} busy={state.busy} onMore={more} />
+    </>
   )
 }
 
@@ -42,12 +59,12 @@ export function Payments({ payments }: { payments: SitePaymentLine[] }) {
 export function ClientPayments({ client }: { client: string }) {
   const { data, error, refetch } = useClientPayments(client)
   if (error) return <ErrorBox error={error} onRetry={() => void refetch()} title="Payments can’t be shown." />
-  if (!data?.length) return null
+  if (!data?.payments.length) return null
   return (
     <section>
       <h2>Payments on the site</h2>
       <p className="quiet">Only shown. A payment never changes a node.</p>
-      <Payments payments={data} />
+      <Payments key={client} first={data} path={`/clients/${encodeURIComponent(client)}/payments`} />
     </section>
   )
 }

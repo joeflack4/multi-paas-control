@@ -11,6 +11,8 @@ Schemas: [`src/shared/site-contract.ts`](../src/shared/site-contract.ts). Signat
 3. No card numbers, bank details, passwords or keys. The payment company holds the card, and the site sends only its ids.
 4. Everything from the site is treated as written by a stranger.
 
+5. Dates are ISO 8601 with an offset of at most 14 hours, between 2000 and 2100. Texts have no control characters and no characters that can't be seen (Unicode `Cf`: zero-width ones, soft hyphens, ones that turn the direction). Only `use` may have line breaks and tabs. Otherwise 422 `invalid`. So the site should take these out, or ask the customer to, before it sends. Some emoji hold a zero-width joiner too.
+
 ## Signing
 
 The site has an Ed25519 key pair. Control has the public half. `Authorization: Bearer <JWT>`, `alg` is `EdDSA`, header has `kid`.
@@ -39,7 +41,7 @@ Never sign in a browser. The site's server does it.
 | `payment` | `{"provider", "customer_ref", "subscription_ref", "status", "mode", "ends_at"}`, or `null`. `status` is `none`, `trial`, `paid` or `failed`. A first payment that isn't confirmed yet, or a plan that ended, is `none`. `mode` is `standin`, `test` or `live`: only `live` is real money. `ends_at` is when a cancelled plan ends, or `null` |
 | `node` | For `new_node`, and if wanted for `new_customer`: `{"name", "region", "use", "expected_use", "sensitive_data"}`. `region` is `any`, `us`, `eu`, `uk`, `other` or `null`. `use` is up to 2,000 characters. `expected_use` is in runs a month: `trying`, `small` (up to 1,000), `medium` (up to 20,000), `large` (more) or `unsure`. `sensitive_data` is `none`, `personal`, `financial`, `health` or `unsure` |
 | `terms_version` | The terms the customer accepted, or `null` |
-| `created_at` | |
+| `created_at` | When the customer asked |
 
 Answer: 201 (200 if it was sent before) with the state below.
 
@@ -76,4 +78,4 @@ The site decides how long a customer's data is kept, and tells Control. `POST /i
 
 ## Errors
 
-`{"error", "code"}`: 401 `wrong_pass`, 404 `not_found`, 409 `different`, 413 `too_long`, 422 `invalid` with `fields`, 429 `too_many`. If Control can't be reached or answers 5xx, keep the request and send it again later with the same `request_id`.
+`{"error", "code"}`: 401 `wrong_pass`, 404 `not_found`, 409 `different`, 413 `too_long`, 422 `invalid` with `fields`, 429 `too_many`. 429 comes for too many in a minute, and also above 1,000 new requests, 5,000 payments or 1,000 deletions a day (UTC), or above 100 requests or 1,000 payments for one customer. A repeat doesn't count. Send it again later, not at once. If Control can't be reached or answers 5xx, keep the request and send it again later with the same `request_id`.

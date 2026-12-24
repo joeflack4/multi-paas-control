@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router'
 import type { SiteRequestFull, SiteRequestGone } from '../../shared/api.ts'
+import { quote } from '../../shared/quote.ts'
 import { useSession } from '../data/auth.ts'
 import { EXPECTED, KINDS, REGIONS, SENSITIVE, STATES, useRequest, useSaveRequest, WORDINGS } from '../data/requests.ts'
 import { useSetups } from '../data/setups.ts'
 import { ErrorBox, Facts, Notice, Skeleton } from '../ui/basics.tsx'
 import { Badge } from '../ui/Badge.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { Payment, Payments } from '../ui/Payment.tsx'
 import { Time } from '../ui/Time.tsx'
 import { RequestState } from './Requests.tsx'
@@ -132,10 +134,11 @@ export function RequestPage() {
       {data && data.deleted_at !== null ? <Gone request={data} /> : null}
       {request && sent ? (
         <>
-          <div className="head"><h1 className="typed">{sent.company ?? sent.contact_name ?? sent.contact_email}</h1><p className="quiet">{KINDS[sent.kind]} · came <Time at={request.received_at} /></p></div>
+          <div className="head"><h1 className="typed">{quote(sent.company ?? sent.contact_name ?? sent.contact_email)}</h1><p className="quiet">So the customer calls themselves · {KINDS[sent.kind]} · came <Time at={request.received_at} /></p></div>
           <div className="statusline"><RequestState state={request.state} /><Payment payment={request.payment} /></div>
           {special ? <Notice tone="warn"><strong>Sensitive data: {SENSITIVE[sent.node!.sensitive_data]}.</strong> Settle the agreements and the kind of database before anything is set up.</Notice> : null}
           <h2>Who</h2>
+          <p className="quiet">As the customer wrote it. Control has checked none of it.</p>
           <Facts items={[
             ['Company', <span className="typed">{sent.company ?? '—'}</span>],
             ['Name', <span className="typed">{sent.contact_name ?? '—'}</span>],
@@ -154,7 +157,7 @@ export function RequestPage() {
                 ['Sensitive data', SENSITIVE[sent.node.sensitive_data]],
               ]} />
               <h2>What they want to use it for</h2>
-              {sent.node.use.trim() ? <blockquote className="typed">{sent.node.use}</blockquote> : <p className="empty">They wrote nothing.</p>}
+              {sent.node.use.trim() ? <><p className="quiet">The customer wrote:</p><blockquote className="typed">{sent.node.use}</blockquote></> : <p className="empty">They wrote nothing.</p>}
             </>
           ) : null}
           <div className="panels">
@@ -165,7 +168,7 @@ export function RequestPage() {
           </div>
           <h2>Payments of this customer</h2>
           <p className="quiet">Only shown. A payment never changes a node.</p>
-          <Payments payments={request.payments} />
+          <Boundary what="Payments" on={request}><Payments key={request.request_id} first={{ payments: request.payments, next: request.payments_next }} path={`/requests/${request.request_id}/payments`} /></Boundary>
           <p className="quiet">The site says when this is deleted.{request.delete_after ? <> If it says nothing more about this customer, Control deletes it on <Time at={request.delete_after} full />.</> : null}</p>
         </>
       ) : null}

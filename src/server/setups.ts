@@ -3,10 +3,12 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { Agreed, type ClientName, type PublicKeyLine, type Setup, type SetupFinding, type SetupLine } from '../shared/api.ts'
 import { Check, type Status } from '../shared/node-protocol.ts'
+import { named } from '../shared/quote.ts'
+import { NODE } from './caps.ts'
 import type { Config } from './config.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
-import type { NodeAnswer, NodeClient } from './node-client.ts'
+import { within, type NodeAnswer, type NodeClient } from './node-client.ts'
 import { nodeState } from './node-state.ts'
 import { getNode, problemWords, readStatus, type NodeRow } from './nodes.ts'
 import { addLine } from './record.ts'
@@ -72,28 +74,28 @@ async function open(db: Client, id: string): Promise<Row> {
 const waits = (titles: string[]) => new Refused(409, 'changed', `First: ${titles.slice(0, 3).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}`)
 
 /** Is the answer from the node we mean, and with the connection that was agreed? */
-function contact(node: NodeRow, agreed: Row['connection'], answer: NodeAnswer<Status>): SetupFinding[] {
+function contact(agreed: Row['connection'], answer: NodeAnswer<Status>): SetupFinding[] {
   if (!answer.ok && answer.code === 'switched_off') {
     return [{ ok: agreed === 'off', words: agreed === 'off' ? 'The node answers, and the connection is off, as agreed' : `The node answers, but the connection is off. Agreed was: ${agreed}` }]
   }
-  if (!answer.ok) return [{ ok: false, words: problemWords(answer.code) }]
+  if (!answer.ok) return [{ ok: false, words: answer.other ? 'Another node answers at this address' : problemWords(answer.code) }]
   const { mode } = answer.value.connection
   return [
-    { ok: answer.value.node === node.id, words: answer.value.node === node.id ? 'The right node answers' : 'Another node answers at this address' },
+    { ok: true, words: 'The right node answers' },
     { ok: mode === agreed, words: mode === agreed ? `The connection is as agreed: ${mode}` : `The connection is ${mode}. Agreed was: ${agreed}` },
   ]
 }
 
 async function look(db: Db, ask: NodeClient, node: NodeRow, person: { id: string; name: string }, agreed: Row['connection'], last: boolean): Promise<SetupFinding[]> {
   const answer = await readStatus(db, ask, node, person)
-  const findings = contact(node, agreed, answer)
+  const findings = contact(agreed, answer)
   if (!last || !answer.ok) return findings
   const { state, why } = nodeState({ status: answer.value, seen_at: new Date(), tried_at: new Date(), problem: null })
   findings.push({ ok: state === 'healthy', words: state === 'healthy' ? 'The node is healthy' : why ?? 'The node isn\'t healthy' })
   if (answer.value.can.includes('check')) {
     const own = await ask({ node, person, use: 'read', method: 'GET', path: '/control/v1/check', schema: Check })
     if (!own.ok) findings.push({ ok: false, words: `Its own check didn't work: ${problemWords(own.code)}` })
-    else findings.push(...own.value.checks.map((c) => ({ ok: c.ok !== false, words: `Its own check of ${c.name}: ${c.ok ? 'fine' : c.ok === null ? 'not known' : 'failed'}` })))
+    else findings.push(...own.value.checks.map((c) => ({ ok: c.ok !== false, words: `Its own check of ${named(c.name)}: ${c.ok ? 'fine' : c.ok === null ? 'not known' : 'failed'}` })))
   }
   return findings
 }
@@ -161,7 +163,7 @@ export const setupRoutes = (ask: NodeClient) => [
     }
     const before = ready(await tx(db, (client) => open(client, input.setup)))
     const node = await getNode(db, before.node_id!)
-    const findings = await look(db, ask, node, person, before.connection, input.step === 'last')
+    const findings = await look(db, within(ask, NODE.allMs), node, person, before.connection, input.step === 'last')
     const fine = findings.every((f) => f.ok)
     return tx(db, async (client) => {
       const row = ready(await open(client, input.setup))

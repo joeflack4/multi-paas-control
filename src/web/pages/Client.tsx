@@ -5,6 +5,7 @@ import { useSession } from '../data/auth.ts'
 import { CLIENT_STATES, localTime, PROBLEM_STATES, save, useClient } from '../data/clients.ts'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, StateBadge, type Icon, type Tone } from '../ui/Badge.tsx'
+import { Boundary } from '../ui/Boundary.tsx'
 import { CallList } from '../ui/CallList.tsx'
 import { CallControls } from '../ui/Calls.tsx'
 import { FormDialog, type Field, type Values } from '../ui/FormDialog.tsx'
@@ -126,7 +127,7 @@ function Body({ data }: { data: ClientDetail }) {
         </div>
       ) : null}
 
-      <section>
+      <Boundary on={data}><section>
         {head('Open problems', writer ? 'Add a problem' : null, () => editProblem())}
         {problems.length ? (
           <ul className="cards">
@@ -142,19 +143,19 @@ function Body({ data }: { data: ClientDetail }) {
             ))}
           </ul>
         ) : <p className="empty">No open problem.</p>}
-      </section>
+      </section></Boundary>
 
-      <section>
+      <Boundary on={data}><section>
         <h2>What they allowed</h2>
         <Allowed nodes={nodes} />
-      </section>
+      </section></Boundary>
 
-      <section aria-label="What the client sees">
+      <Boundary on={data}><section aria-label="What the client sees">
         <h2>What the client sees</h2>
         {nodes.length ? nodes.map((node) => <Sees key={node.id} node={node} named={nodes.length > 1} />) : <p className="empty">No node yet.</p>}
-      </section>
+      </section></Boundary>
 
-      <section>
+      <Boundary on={data}><section>
         {head('Contacts', owner ? 'Add a contact' : null, () => editContact())}
         {contacts.length ? (
           <ul className="cards">
@@ -174,9 +175,9 @@ function Body({ data }: { data: ClientDetail }) {
             ))}
           </ul>
         ) : <p className="empty">No contacts yet.</p>}
-      </section>
+      </section></Boundary>
 
-      <section>
+      <Boundary on={data}><section>
         {head('Notes', writer ? 'Add a note' : null, () => editNote())}
         {notes.length ? (
           <ul className="cards">
@@ -194,14 +195,14 @@ function Body({ data }: { data: ClientDetail }) {
             ))}
           </ul>
         ) : <p className="empty">No notes yet.</p>}
-      </section>
+      </section></Boundary>
 
-      <ClientPayments client={data.client.id} />
+      <Boundary what="Payments"><ClientPayments client={data.client.id} /></Boundary>
 
-      <section>
+      <Boundary on={data}><section>
         <h2>Calls and fixes</h2>
         {calls.length ? <CallList calls={calls} /> : <p className="empty">No calls yet.</p>}
-      </section>
+      </section></Boundary>
 
       {editing ? (
         <FormDialog key={editing.path} title={editing.title} submit={editing.submit} fields={editing.fields} initial={editing.initial} onClose={() => setEditing(null)}

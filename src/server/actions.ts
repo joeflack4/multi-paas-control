@@ -3,11 +3,13 @@ import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { ActionRequest, LocalAction, type ActionPreview, type ActionResult, type AnyAction, type Person } from '../shared/api.ts'
 import { Agents, Bodies, Done, LimitName, Limits, Run, Runs, View, type Status } from '../shared/node-protocol.ts'
+import { named, quote } from '../shared/quote.ts'
+import { NODE } from './caps.ts'
 import { tx, type Client, type Db } from './db.ts'
 import { Refused, route } from './http.ts'
 import { doLocal, isLocal, planLocal, type LocalShown } from './local-actions.ts'
-import type { NodeClient } from './node-client.ts'
-import { aboutNode, getNode, keepAnswer, problem, problemWords, read, readStatus, runId, type NodeRow } from './nodes.ts'
+import { within, type NodeClient } from './node-client.ts'
+import { aboutNode, getNode, keepAnswer, problem, problemWords, read, readRun, readStatus, runId, type NodeRow } from './nodes.ts'
 import { addLine } from './record.ts'
 import { mayDo, passkeyWhy, type Recent } from './rights.ts'
 import { takePasskeyUse } from './sessions.ts'
@@ -37,11 +39,20 @@ const no = (code: Refused['code'], message: string, status = 409) => new Refused
 const notNow = (message: string) => no('changed', message)
 const same = () => no('changed', 'It is like this already')
 
-interface Look { get: <S extends z.ZodType>(path: string, schema: S) => Promise<z.output<S>>; status: Status }
+interface Look { get: <S extends z.ZodType>(path: string, schema: S) => Promise<z.output<S>>; run: (id: string) => Promise<z.output<typeof Run>>; status: Status }
+/** Something that is only good to know: without it the change is still possible, and the preview says that it wasn't checked. Null then. */
+async function ifKnown<T>(work: Promise<T>): Promise<T | null> {
+  try { return await work } catch (error) {
+    // The client's word counts, also in the middle
+    if (error instanceof Refused && error.code !== 'switched_off') return null
+    throw error
+  }
+}
 
 async function planRun(look: Look, action: Of<'run.stop' | 'run.decide' | 'run.retry'>): Promise<Plan> {
   if (!runId.safeParse(action.run_id).success) throw no('not_found', 'There is no such run', 404)
-  const run = await look.get(`/runs/${action.run_id}`, Run)
+  const run = await look.run(action.run_id)
+  const agent = named(run.agent)
   const before = STATUS_WORDS[run.status]
   const paused = look.status.pauses.some((p) => covers(p, run.agent))
   if (action.type === 'run.stop') {
@@ -49,7 +60,7 @@ async function planRun(look: Look, action: Of<'run.stop' | 'run.decide' | 'run.r
     if (run.stopping) throw notNow('This run was asked to stop already')
     return {
       title: 'Stop this run', before, after: STATUS_WORDS.stopped, risky: false,
-      effects: [`${run.agent} stops working on it, and the user gets no answer`, 'What it changed already stays changed'],
+      effects: [`${agent} stops working on it, and the user gets no answer`, 'What it changed already stays changed'],
     }
   }
   if (action.type === 'run.decide') {
@@ -59,28 +70,30 @@ async function planRun(look: Look, action: Of<'run.stop' | 'run.decide' | 'run.r
     const { tool, evidence } = run.approval
     const against = evidence.filter((e) => !e.ok).length
     const facts = evidence.length ? `Facts that support it: ${evidence.length - against}. Facts that don't: ${against}` : 'The node gave no facts about it'
-    const what = `${run.approval.title} (${tool})`
+    const what = `The node says about this step: ${quote(run.approval.title)}. Its tool: ${named(tool)}`
     return action.approve
       ? {
           title: 'Approve this step', before, after: STATUS_WORDS.running, risky: true,
-          effects: [`${what}: ${run.agent} does it now, and then goes on`, facts, 'The client\'s record says that you approved it'],
+          effects: [`${agent} does this step now, and then goes on`, what, facts, 'The client\'s record says that you approved it'],
           warnings: ['This can change something at the client, and can\'t be taken back from here', ...(against ? [`${against} of ${evidence.length} facts don't support this step`] : [])],
         }
-      : { title: 'Refuse this step', before, after: STATUS_WORDS.running, risky: false, effects: [`${what}: ${run.agent} may not do it now, and goes on without it`, facts] }
+      : { title: 'Refuse this step', before, after: STATUS_WORDS.running, risky: false, effects: [`${agent} may not do this step now, and goes on without it`, what, facts] }
   }
   if (paused && (run.status === 'failed' || run.status === 'stopped')) throw problem('paused')
   if (!run.retry.ok) throw notNow('The node says that this run can\'t be tried again')
   return {
-    title: 'Try this run again', before, after: 'A new run starts', risky: true, effects: [`${run.agent} starts a new run from the same message`, 'The old run stays as it is', 'It costs money again'],
+    title: 'Try this run again', before, after: 'A new run starts', risky: true, effects: [`${agent} starts a new run from the same message`, 'The old run stays as it is', 'It costs money again'],
   }
 }
 
 const covers = (pause: { agent: string | null }, agent: string) => pause.agent === null || pause.agent === agent
 
 async function planPause(look: Look, { type, agent }: Of<'agent.pause' | 'agent.resume'>): Promise<Plan> {
+  const unknown: string[] = []
   if (agent !== null) {
-    const { agents } = await look.get('/agents', Agents)
-    if (!agents.some((a) => a.name === agent)) throw no('not_found', 'There is no such agent', 404)
+    const found = await ifKnown(look.get('/agents', Agents))
+    if (!found) unknown.push('Control couldn\'t check that the node has this agent')
+    else if (!found.agents.some((a) => a.name === agent)) throw no('not_found', 'There is no such agent', 404)
   }
   const { pauses, counts } = look.status
   const holding = pauses.filter((p) => agent === null ? p.agent === null : covers(p, agent))
@@ -88,17 +101,18 @@ async function planPause(look: Look, { type, agent }: Of<'agent.pause' | 'agent.
 
   if (type === 'agent.pause') {
     if (holding.some((p) => p.agent === agent && p.via === 'control')) throw same()
-    let working: string | number = counts.running
+    let working: string | number | null = counts.running
     if (agent !== null) {
-      const { runs, next } = await look.get(`/runs?${new URLSearchParams({ status: 'running', agent, limit: '100' })}`, Runs)
-      working = next ? `${runs.length}+` : runs.length
+      const found = await ifKnown(look.get(`/runs?${new URLSearchParams({ status: 'running', agent, limit: '100' })}`, Runs))
+      working = !found ? null : found.next ? `${found.runs.length}+` : found.runs.length
     }
     return {
-      title: agent === null ? 'Pause all agents' : `Pause ${agent}`, before: holding.length ? 'Paused already' : 'Working', after: 'Paused', risky: false,
+      title: agent === null ? 'Pause all agents' : `Pause ${named(agent)}`, before: holding.length ? 'Paused already' : 'Working', after: 'Paused', risky: false,
       effects: [
-        working === 0 ? 'No run is working right now' : working === 1 ? '1 working run stops before its next step. Its user gets no answer' : `${working} working runs stop before their next step. Their users get no answer`,
+        working === null ? 'Working runs stop before their next step, and their users get no answer. Control couldn\'t check how many there are'
+          : working === 0 ? 'No run is working right now' : working === 1 ? '1 working run stops before its next step. Its user gets no answer' : `${working} working runs stop before their next step. Their users get no answer`,
         `New runs end at once, without an answer, until somebody resumes ${it}`,
-        'Runs that wait for approval keep waiting, and nobody can decide about them until then',
+        'Runs that wait for approval keep waiting, and nobody can decide about them until then', ...unknown,
       ],
       warnings: [
         ...(agent === null ? ['Nobody at this client can use an agent until then'] : []),
@@ -117,9 +131,9 @@ async function planPause(look: Look, { type, agent }: Of<'agent.pause' | 'agent.
   const left = pauses.filter((p) => !ours.includes(p) && (agent === null || covers(p, agent)))
   const stays = left.some((p) => p.agent === null || p.agent === agent)
   return {
-    title: agent === null ? 'Resume all agents' : `Resume ${agent}`, before: 'Paused', after: stays ? 'Still paused' : 'Working', risky: true, loosens: true,
-    effects: stays ? ['Control\'s own pause ends'] : [`${agent ?? 'All agents that Control paused'} can start new runs again`, 'Runs that the pause stopped don\'t go on by themselves'],
-    warnings: left.map((p) => `${p.via === 'control' ? 'Control' : 'The client'} paused ${p.agent ?? 'all agents'} too, and that stays`),
+    title: agent === null ? 'Resume all agents' : `Resume ${named(agent)}`, before: 'Paused', after: stays ? 'Still paused' : 'Working', risky: true, loosens: true,
+    effects: stays ? ['Control\'s own pause ends', ...unknown] : [`${agent === null ? 'All agents that Control paused' : named(agent)} can start new runs again`, 'Runs that the pause stopped don\'t go on by themselves', ...unknown],
+    warnings: left.map((p) => `${p.via === 'control' ? 'Control' : 'The client'} paused ${p.agent === null ? 'all agents' : named(p.agent)} too, and that stays`),
   }
 }
 
@@ -131,13 +145,14 @@ async function planTool(look: Look, { agent, tool, mode }: Of<'tool.set'>): Prom
   if (LOOSE[next] > LOOSE[found.file_mode]) throw problem('looser')
   if (next === found.mode) throw same()
   const loosens = LOOSE[next] > LOOSE[found.mode]
+  const name = named(found.name)
   const effects = {
-    on: [`${agent} may use ${found.name} without asking`],
-    ask: [`${agent} asks a person before each use of ${found.name}`, 'Until somebody at the client approves it in their node\'s dashboard, the run waits and the user gets no answer'],
-    off: [`${agent} can't use ${found.name} at all`, 'A request that needs it can\'t be done by the agent'],
+    on: [`${named(agent)} may use ${name} without asking`],
+    ask: [`${named(agent)} asks a person before each use of ${name}`, 'Until somebody at the client approves it in their node\'s dashboard, the run waits and the user gets no answer'],
+    off: [`${named(agent)} can't use ${name} at all`, 'A request that needs it can\'t be done by the agent'],
   }
   return {
-    title: loosens ? `Loosen ${found.name}` : `Make ${found.name} stricter`, before: MODE_WORDS[found.mode], after: MODE_WORDS[next], risky: loosens, loosens, expected: found.mode,
+    title: loosens ? `Loosen ${name}` : `Make ${name} stricter`, before: MODE_WORDS[found.mode], after: MODE_WORDS[next], risky: loosens, loosens, expected: found.mode,
     effects: [...effects[next], ...(mode === null ? ['The agent\'s file decides again'] : [])],
     warnings: loosens && found.changes ? ['This tool can change something at the client'] : [],
   }
@@ -145,14 +160,17 @@ async function planTool(look: Look, { agent, tool, mode }: Of<'tool.set'>): Prom
 
 /**
  * What each company spent today (UTC, as at the node), from the node's runs. `more`: there are more runs than were read,
- * so there may be more companies than this, and each may have spent more.
+ * so there may be more companies than this, and each may have spent more. Null: the node gave none.
  */
 async function companiesToday(look: Look) {
   const spent = new Map<string, number>()
   const since = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
   let cursor: string | null = null
   for (let page = 0; page < 10; page++) {
-    const found: z.output<typeof Runs> = await look.get(`/runs?${new URLSearchParams({ since, limit: '100', ...(cursor ? { cursor } : {}) })}`, Runs)
+    const query: URLSearchParams = new URLSearchParams({ since, limit: '100', ...(cursor ? { cursor } : {}) })
+    const found: z.output<typeof Runs> | null = await ifKnown(look.get(`/runs?${query}`, Runs))
+    if (!found && !page) return null
+    if (!found) break // `cursor` still says that there is more
     for (const run of found.runs) spent.set(run.org_id, (spent.get(run.org_id) ?? 0) + run.cost_usd)
     cursor = found.next
     if (!cursor) break
@@ -168,8 +186,18 @@ async function limitNow(look: Look, found: z.output<typeof Limits>['limits'][num
     return { effects: [raise ? 'A run may go further before this limit ends it' : 'A run that needs more than this ends as failed'], warnings: [] }
   }
   if (name === 'usd_per_day_per_company') {
-    if (!look.status.can.includes('runs')) return { effects: [], warnings: [] }
-    const { spent, more } = await companiesToday(look)
+    const today = look.status.can.includes('runs') ? await companiesToday(look) : null
+    // What the node itself says about its dearest company
+    const dearest = used === null ? null : `The node says that one company used ${show(used)} today`
+    if (!today) {
+      return {
+        effects: [`Control couldn't check which companies are over this today${dearest ? `. ${dearest}` : ''}`],
+        warnings: !raise && (used === null || used >= next) ? ['Some of the client\'s users may be stopped right away'] : [],
+      }
+    }
+    const { spent, more } = today
+    // Runs that don't add up to what the node says it spent can't show that nobody is over this
+    const all = look.status.today.usd < next || (!more && spent.reduce((sum, n) => sum + n, 0) >= look.status.today.usd * 0.99)
     const many = (n: number) => `${more ? 'At least ' : ''}${n} ${n === 1 ? 'company' : 'companies'}`
     const over = spent.filter((n) => n >= next).length
     const freed = spent.filter((n) => n >= value && n < next).length
@@ -177,9 +205,10 @@ async function limitNow(look: Look, found: z.output<typeof Limits>['limits'][num
       effects: [
         ...(freed ? [`${many(freed)} stopped by this limit can start runs again at once`] : []),
         over ? `${many(over)} ${over === 1 ? 'is' : 'are'} over this already today, so their new runs are refused until tomorrow (UTC)`
-          : more ? 'Too many runs today to say whether any company is over this' : 'No company is over this today',
+          : used !== null && used >= next ? `${dearest}, so its new runs are refused until tomorrow (UTC)`
+            : more ? 'Too many runs today to say whether any company is over this' : all ? 'No company is over this today' : 'Control can\'t say for sure whether any company is over this: the node\'s runs don\'t add up to what it spent today',
       ],
-      warnings: !raise && over ? ['Some of the client\'s users are stopped right away'] : [],
+      warnings: !raise && (over || (used !== null && used >= next)) ? ['Some of the client\'s users are stopped right away'] : [],
     }
   }
   if (used === null) return { effects: [], warnings: [] }
@@ -224,17 +253,18 @@ async function planView(look: Look, { parts }: Of<'view.set'>): Promise<Plan> {
     return shown === part.shown ? [] : [{ ...part, next: shown, file: value === null }]
   })
   if (!changes.length) throw same()
-  const listed = (shown: boolean) => changes.filter((c) => c.next === shown).map((c) => c.name).join(', ')
+  const listed = (shown: boolean) => changes.filter((c) => c.next === shown).map((c) => named(c.name)).join(', ')
   return {
     title: 'Change what the client sees', risky: true,
     expected: Object.fromEntries(changes.map((c) => [c.id, c.shown])),
-    effects: changes.map((c) => `${c.name}: ${SHOWN_WORDS[`${c.shown}`]} → ${SHOWN_WORDS[`${c.next}`]} to the client${c.file ? ', as the file says' : ''}`),
+    effects: changes.map((c) => `${named(c.name)}: ${SHOWN_WORDS[`${c.shown}`]} → ${SHOWN_WORDS[`${c.next}`]} to the client${c.file ? ', as the file says' : ''}`),
     warnings: changes.some((c) => c.next) ? ['The client’s people see what is shown as soon as the node has it'] : [],
     what: ['Change what the client sees', ...[true, false].flatMap((shown) => listed(shown) ? [`${shown ? 'Shown' : 'Hidden'}: ${listed(shown)}`] : [])].join('. ').slice(0, 500),
   }
 }
 
-async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, action: ActionRequest): Promise<Plan> {
+async function plan(db: Db, anyTime: NodeClient, node: NodeRow, person: Person, action: ActionRequest): Promise<Plan> {
+  const ask = within(anyTime, NODE.allMs)
   const answer = await readStatus(db, ask, node, person)
   if (!answer.ok) throw problem(answer.code)
   const status = answer.value
@@ -242,7 +272,7 @@ async function plan(db: Db, ask: NodeClient, node: NodeRow, person: Person, acti
   if (!status.can.includes(NEEDS[action.type])) throw problem('unsupported')
   // The client has to allow it. Not said means no
   if (action.type === 'run.decide' && status.connection.decisions !== true) throw problem('decisions_off')
-  const look: Look = { status, get: (path, schema) => read(db, ask, node, person, path, schema) }
+  const look: Look = { status, get: (path, schema) => read(db, ask, node, person, path, schema), run: (id) => readRun(db, ask, node, person, id) }
   switch (action.type) {
     case 'run.stop': case 'run.decide': case 'run.retry': return planRun(look, action)
     case 'agent.pause': case 'agent.resume': return planPause(look, action)
@@ -269,7 +299,7 @@ function toNode(action: ActionRequest, action_id: string, expected: unknown): { 
     case 'limit.set': return { method: 'PUT', path: `/control/v1/limits/${part(action.limit)}`, body: Bodies.limit.parse({ action_id, value: action.value, expected }) }
     // Only the parts that really change, which are the ones in `expected`
     case 'view.set': {
-      const parts = Object.fromEntries(Object.keys(expected as object).map((id) => [id, action.parts[id]]))
+      const parts = Object.fromEntries(Object.keys(expected as object).map((id) => [id, Object.hasOwn(action.parts, id) ? action.parts[id] : undefined]))
       return { method: 'PUT', path: '/control/v1/view', body: Bodies.view.parse({ action_id, parts, expected }) }
     }
   }
@@ -281,7 +311,7 @@ function about(action: AnyAction, shown: Plan | LocalShown) {
   const change = shown.before && shown.after ? ` (${shown.before} → ${shown.after})` : ''
   switch (action.type) {
     case 'run.stop': case 'run.decide': case 'run.retry': return `${shown.title}: ${action.run_id}${change}`
-    case 'tool.set': return `${shown.title} for ${action.agent}${change}`
+    case 'tool.set': return `${shown.title} for ${named(action.agent)}${change}`
     case 'view.set': return (shown as Plan).what!
     default: return `${shown.title}${change}`
   }
@@ -371,7 +401,7 @@ export function actionRoutes(ask: NodeClient) {
     route('post', '/api/actions/:id/confirm', { role: 'viewer' }, z.strictObject({ id: z.string().regex(/^[0-9a-f]{32}$/), reason }), async ({ db, config, person, session, note }, input): Promise<ActionResult> => {
       const begun = await tx(db, async (client) => {
         // One confirm at a time for each person, so that many at once are counted too
-        await client.query('SELECT pg_advisory_xact_lock(4301, hashtext($1))', [person.id])
+        await client.query('SELECT person_turn($1)', [person.id])
         const { rows: [row] } = await client.query<ActionRow>('SELECT *, expires_at <= now() AS expired FROM actions WHERE id = $1 FOR UPDATE', [input.id])
         if (!row) return no('not_found', 'There is no such action', 404)
         const node = row.node_id ? await getNode(client, row.node_id) : undefined

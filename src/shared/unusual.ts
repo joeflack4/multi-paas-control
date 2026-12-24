@@ -1,5 +1,6 @@
 /** An `Unusual` in words, for the pages, the faults and the summary. `when` writes a time. */
 import type { Unusual } from './api.ts'
+import { own } from './checks.ts'
 
 const percent = (share: number) => `${Math.round(share * 100)}%`
 const seconds = (n: number) => `${n < 10 ? n.toFixed(1) : Math.round(n)} s`
@@ -19,6 +20,6 @@ export function unusualChange(u: Unusual): string {
 }
 
 export function unusualWords(u: Unusual, when: (iso: string) => string): string {
-  const since = u.since ? `since ${CHANGES[u.since.kind] ?? 'the change'} at ${when(u.since.at)}` : 'this week, against the week before'
+  const since = u.since ? `since ${own(CHANGES, u.since.kind) ?? 'the change'} at ${when(u.since.at)}` : 'this week, against the week before'
   return `${unusualChange(u)} ${since}`
 }

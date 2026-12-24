@@ -202,11 +202,9 @@ export interface SiteRequestGone { request_id: string; state: SiteState; deleted
 export interface SiteDeletion { delete_id: string; at: string; request_id: string | null; client: ClientName }
 export interface ClientName { id: string; name: string }
 export interface PublicKeyLine { kid: string; public_key: string; created_at: string; retired_at: string | null }
-// GET  /api/requests?client                          -> {requests: SiteRequestLine[]}      Without the deleted ones
 // GET  /api/requests/:request                        -> SiteRequestFull | SiteRequestGone
 // POST /api/requests/:request/answer {state, message, node_url} -> SiteRequestFull      What the customer sees. Owners
 // POST /api/requests/:request/client {client_id, name | null}   -> SiteRequestFull      With a name: a new client. Owners
-// GET  /api/clients/:client/payments                 -> {payments: SitePaymentLine[]}   Newest first
 // POST /api/site-deletions/:deletion/seen {}         -> {ok: true}                     Takes it off Home. Owners
 // GET  /api/site-keys                                -> {keys: PublicKeyLine[]}
 
@@ -254,3 +252,14 @@ export const LocalAction = z.discriminatedUnion('type', [
 ])
 export type LocalAction = z.infer<typeof LocalAction>
 export type AnyAction = ActionRequest | LocalAction
+
+// --- Lists in pages, and lines that can't be shown (the break-in test)
+
+/** `next`: what to send as `before` for the older ones. `skipped`: so many here can't be shown, because what is kept of them makes no sense. */
+export interface SiteRequests { requests: SiteRequestLine[]; next: string | null; skipped: number }
+/** `next`: what to send as `skip` for the older ones. */
+export interface SitePayments { payments: SitePaymentLine[]; next: number | null }
+export interface SiteRequestFull { payments_next: number | null }
+export interface Home { requests_more: boolean; requests_skipped: number; deletions_more: boolean }
+// GET  /api/requests?client&state&before             -> SiteRequests, newest first, without the deleted ones
+// GET  /api/requests/:request/payments?skip          -> SitePayments, newest first       GET /api/clients/:client/payments?skip -> SitePayments
