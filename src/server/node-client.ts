@@ -1,0 +1,111 @@
+/** Asks a node. The rules are in docs/node-protocol.md. Nothing that a node says is trusted before its schema has checked it. */
+import http from 'node:http'
+import https from 'node:https'
+import type { z } from 'zod'
+import { ErrorCode, NodeError } from '../shared/node-protocol.ts'
+import { CONTROL, signPass } from '../shared/pass.ts'
+import { BadAddress, guardedLookup, nodeUrl, resolve, type Resolve } from './addresses.ts'
+import type { Db } from './db.ts'
+import { signingKey } from './keys.ts'
+
+const MAX_BYTES = 2 * 1024 * 1024
+
+export type NodeProblem = z.infer<typeof ErrorCode> | 'unreachable' | 'bad_answer'
+/**
+ * `sure`: whether a change certainly didn't happen. It's false when the request may have arrived and no clear answer came back.
+ * `unreachable` with `sure` means that nothing was sent.
+ */
+export type NodeAnswer<T> = { ok: true; value: T } | { ok: false; code: NodeProblem; sure: boolean; since: string | null }
+
+export interface NodeRequest<S extends z.ZodType> {
+  node: { id: string; base_url: string }
+  person: { id: string; name: string }
+  use: 'read' | 'text' | 'change'
+  method: 'GET' | 'POST' | 'PUT'
+  path: string // From /control/v1/, with the query
+  body?: unknown
+  reason?: string
+  schema: S
+}
+
+export interface NodeClientOptions {
+  db: Db; encryptionKey: Buffer; dev: boolean
+  timeoutMs?: number; find?: Resolve // For tests
+}
+export type NodeClient = ReturnType<typeof nodeClient>
+
+export function nodeClient({ db, encryptionKey, dev, timeoutMs = 20_000, find = resolve }: NodeClientOptions) {
+  return async function ask<S extends z.ZodType>({ node, person, use, method, path, body, reason, schema }: NodeRequest<S>): Promise<NodeAnswer<z.output<S>>> {
+    const text = body === undefined ? '' : JSON.stringify(body)
+    const { kid, key } = await signingKey(db, encryptionKey, node.id)
+    const pass = signPass({ key, kid, iss: CONTROL, aud: node.id, sub: person.id, name: person.name, use, method, path, body: text, ...(reason === undefined ? {} : { reason }) })
+    const answer = await send({ baseUrl: node.base_url, dev, timeoutMs, find, method, path, text, pass })
+    if (!answer.ok) return { ok: false, code: answer.tooMuch ? 'bad_answer' : 'unreachable', sure: !answer.sent, since: null }
+
+    let json: unknown
+    try { json = JSON.parse(answer.body) } catch { /* Stays undefined, and no schema takes that */ }
+    if (answer.status === 200) {
+      const { success, data } = schema.safeParse(json)
+      return success ? { ok: true, value: data } : { ok: false, code: 'bad_answer', sure: false, since: null }
+    }
+    // A clear no counts only with the status and code that belong together
+    const error = NodeError.safeParse(json).data
+    const code = ErrorCode.safeParse(error?.code).data
+    // A fault in the middle of a change says nothing about how far it came
+    if (code && STATUS[code] === answer.status) return { ok: false, code, sure: code !== 'node_fault', since: error?.since ?? null }
+    return { ok: false, code: answer.status >= 500 ? 'unreachable' : 'bad_answer', sure: false, since: null }
+  }
+}
+
+const STATUS: Record<z.infer<typeof ErrorCode>, number> = {
+  wrong_pass: 401, switched_off: 403, changes_off: 403, text_off: 403, not_found: 404, unsupported: 404, changed: 409, maybe_done: 409,
+  wrong_state: 409, paused: 409, paused_by_client: 403, node_fault: 503,
+  looser: 422, above_ceiling: 422, invalid: 422, too_many: 429,
+}
+
+type Sent = { ok: true; status: number; body: string } | { ok: false; sent: boolean; tooMuch: boolean }
+interface Send { baseUrl: string; dev: boolean; timeoutMs: number; find: Resolve; method: string; path: string; text: string; pass: string }
+
+/** One request on its own connection. Doesn't follow redirects: a 3xx is an answer like any other, and not a good one. */
+function send({ baseUrl, dev, timeoutMs, find, method, path, text, pass }: Send): Promise<Sent> {
+  return new Promise((done) => {
+    let sent = false
+    let place: ReturnType<typeof nodeUrl>
+    try { place = nodeUrl(baseUrl, dev) } catch { return done({ ok: false, sent, tooMuch: false }) }
+    const { url, allowed } = place
+    const secure = url.protocol === 'https:'
+    const request = (secure ? https : http).request({
+      host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port || undefined, method, path: url.pathname.replace(/\/$/, '') + path,
+      agent: false, lookup: guardedLookup(allowed, find), ...(secure ? { rejectUnauthorized: true } : {}),
+      headers: {
+        host: url.host, authorization: `Bearer ${pass}`, accept: 'application/json', 'accept-encoding': 'identity', 'user-agent': 'multipaas-control', connection: 'close',
+        ...(text ? { 'content-type': 'application/json' } : {}), ...(method === 'GET' ? {} : { 'content-length': Buffer.byteLength(text) }),
+      },
+    })
+    const end = (result: Sent) => { clearTimeout(timer); done(result); request.destroy() }
+    const fail = (tooMuch = false) => end({ ok: false, sent, tooMuch })
+    const timer = setTimeout(fail, timeoutMs)
+    request.on('socket', (socket) => {
+      socket.once('connect', () => {
+        // Looked at once more, on the open connection and before anything is sent
+        if (!allowed(socket.remoteAddress ?? '')) return void request.destroy(new BadAddress())
+        if (!secure) sent = true
+      })
+      socket.once('secureConnect', () => { sent = true })
+    })
+    request.on('error', () => fail())
+    request.on('response', (response) => {
+      const parts: Buffer[] = []
+      let size = 0
+      response.on('data', (part: Buffer) => {
+        size += part.length
+        if (size > MAX_BYTES) return fail(true)
+        parts.push(part)
+      })
+      response.on('error', () => fail())
+      response.on('aborted', () => fail())
+      response.on('end', () => { if (response.complete) end({ ok: true, status: response.statusCode ?? 0, body: Buffer.concat(parts).toString('utf8') }) })
+    })
+    request.end(text)
+  })
+}
