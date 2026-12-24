@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import type { Faults, Overview } from '../../src/shared/api.ts'
 import { seed } from '../../src/server/seed.ts'
 import { startStandin } from '../../src/standin/server.ts'
-import { fakeNode, record, server, status } from './helpers.ts'
+import { fakeNode, passkeyUsed, record, server, status } from './helpers.ts'
 
 const MARK = 'text-mark-9'
 let s: Awaited<ReturnType<typeof server>>
@@ -49,6 +49,13 @@ describe('the stories of the made-up nodes', () => {
     expect(groups(await overview('lakeside-legal-main'))).toBe('switched_off')
     expect((await faults('lakeside-legal-main')).findings.map((x) => x.id)).toEqual(['off'])
   })
+  test('every made-up node’s answers pass the schemas', async () => {
+    for (const id of Object.keys(keys)) {
+      const o = await overview(id)
+      for (const part of [o.failures, o.waiting, o.limits, o.unusual, o.timeline.node]) expect(part.ok ? 'ok' : part.why, id).not.toBe('bad_answer')
+      expect((await faults(id)).findings.map((f) => f.id), id).not.toContain('answer')
+    }
+  })
   test('runs by user and by request id', async () => {
     const runs = (query: string) => owner.get(`/api/nodes/harbor-books-main/runs?${query}`)
     const first = (await runs('limit=1')).body.runs[0]
@@ -59,16 +66,16 @@ describe('the stories of the made-up nodes', () => {
     expect(users.every((r: any) => r.user_id === first.user_id)).toBe(true)
     expect((await runs(`user=${'x'.repeat(200)}`)).status).toBe(422)
   })
-  test('the decisions switch: without it, the node refuses at confirm', async () => {
-    const decide = async (id: string) => {
+  test('the decisions switch: without it, deciding is refused at the preview', async () => {
+    const preview = async (id: string) => {
       const run = (await owner.get(`/api/nodes/${id}/runs?status=waiting_for_approval`)).body.runs[0]
       const full = (await owner.get(`/api/nodes/${id}/runs/${run.id}`)).body
-      const shown = await owner.post('/api/actions/preview', { action: { type: 'run.decide', node_id: id, run_id: run.id, approval_id: full.approval.id, approve: true } })
-      const { body } = await owner.post(`/api/actions/${shown.body.id}/confirm`, { reason: 'Asked for on a call' })
-      return body.state ?? body.code
+      return owner.post('/api/actions/preview', { action: { type: 'run.decide', node_id: id, run_id: run.id, approval_id: full.approval.id, approve: true } })
     }
-    expect(await decide('harbor-books-main')).toBe('done')
-    expect(await decide('old-mill-main')).not.toBe('done')
+    expect((await preview('old-mill-main')).body.code).toBe('decisions_off')
+    const { body } = await preview('harbor-books-main')
+    await passkeyUsed(s.owner, owner.hash, { action: body.id })
+    expect((await owner.post(`/api/actions/${body.id}/confirm`, { reason: 'Asked for on a call' })).body.state).toBe('done')
   })
 })
 
