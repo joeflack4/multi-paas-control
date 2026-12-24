@@ -127,6 +127,18 @@ Each answers `{"ok": true, "action_id", "result": {...}}`.
 ```
 
 - Types: `started` (version), `run_failed`, `run_waiting`, `limit_near` (80%), `limit_reached`, `service_unhealthy`, `service_healthy`, `connection_changed`, `changed` (as in `GET /changes`).
+- `data` for each type, with nothing that is text:
+
+| Type | `data` |
+|---|---|
+| `started` | `version`, `commit` |
+| `run_failed` | `run`, `agent`, `reason_code` |
+| `run_waiting` | `run`, `agent`, `tool` |
+| `limit_near`, `limit_reached` | `limit`, `used`, `value`. For `usd_per_day` and `usd_per_day_per_company`, once a day each |
+| `service_unhealthy`, `service_healthy` | `service`, `detail` |
+| `connection_changed` | `mode`. No `changed` beside it |
+| `changed` | The line of `GET /changes`, without `at` |
+
 - At most 100 events and 64 KB. Control ignores an `id` it has. Events are a hint: Control never acts on a node because of one.
 - With `connection: off`, the node sends one last `connection_changed`, then nothing.
 - If Control can't be reached, the node drops events after a few tries. It never holds up a run.
