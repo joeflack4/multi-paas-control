@@ -17,7 +17,7 @@ CREATE TABLE alerts (
   came_back int NOT NULL DEFAULT 0,
   closed_at timestamptz,
   closed_why text CHECK (closed_why IN ('healthy', 'switched_off', 'client_paused', 'client_ended', 'fewer_failures', 'below_limit', 'new_day', 'not_waiting', 'paid', 'no_plan',
-    'answered', 'heard', 'unlinked', 'deleted')),
+    'answered', 'heard', 'unlinked', 'deleted', 'none_unhealthy')),
   seen_at timestamptz,
   seen_by text CHECK (length(seen_by) <= 120),
   CHECK ((closed_at IS NULL) = (closed_why IS NULL))
@@ -107,7 +107,7 @@ DECLARE
   failed numeric; runs numeric; event_count int; event_first timestamptz; event_last timestamptz;
   what text; used numeric; top numeric; answered_level text; said record; level text; open_known timestamptz;
   waiting numeric; oldest timestamptz; kind text;
-  heard_at timestamptz; cause text;
+  heard_at timestamptz; cause text; unknown_before int;
 BEGIN
   SELECT n.client_id, c.state INTO client, client_state FROM public.nodes n JOIN public.clients c ON c.id = n.client_id WHERE n.id = node;
   IF client IS NULL THEN RETURN; END IF;
@@ -145,7 +145,8 @@ BEGIN
   IF snap.problem = 'unreachable' THEN
     SELECT max(e.received_at) INTO heard_at FROM public.node_events e WHERE e.node_id = node AND e.received_at > snap.tried_at;
   END IF;
-  SELECT a.facts->>'cause' INTO cause FROM public.alerts a WHERE a.node_id = node AND a.kind = 'down' AND a.closed_at IS NULL;
+  -- `unknown`: how many services weren't known while nothing else was wrong with them, so that one that is never known doesn't keep it open
+  SELECT a.facts->>'cause', (a.facts->>'unknown')::int INTO cause, unknown_before FROM public.alerts a WHERE a.node_id = node AND a.kind = 'down' AND a.closed_at IS NULL;
 
   IF client_state = 'paused' THEN
     PERFORM public.alert_put(client, node, 'down', '', 'drop', NULL, NULL, NULL, NULL, NULL, 'client_paused');
@@ -170,15 +171,16 @@ BEGIN
       INTO down_count, down_at, said_count, unsure_count FROM now_is;
     IF down_count > 0 THEN
       PERFORM public.alert_put(client, node, 'down', '', 'open', 'bad', CASE WHEN down_at IS NOT DISTINCT FROM seen THEN 'answered' ELSE 'reported' END,
-        jsonb_build_object('cause', 'service', 'services', down_count), down_at, down_at, NULL);
+        jsonb_build_object('cause', 'service', 'services', down_count, 'unknown', least(unknown_before, unsure_count)), down_at, down_at, NULL);
     ELSIF heard_at IS NOT NULL AND cause = 'no_answer' THEN
       PERFORM public.alert_put(client, node, 'down', '', 'over', NULL, NULL, NULL, NULL, heard_at, 'heard');
-    ELSIF (answering OR heard_at IS NOT NULL) AND unsure_count = 0 AND (status IS NOT NULL OR said_count > 0) THEN
+    ELSIF (answering OR heard_at IS NOT NULL) AND unsure_count <= coalesce(unknown_before, 0) AND (status IS NOT NULL OR said_count > 0) THEN
+      -- Over: nothing is unhealthy, and no more is unknown than before
       SELECT greatest(seen, heard_at, max(e.happened_at)) INTO down_at FROM public.node_events e WHERE e.node_id = node AND e.type = 'service_healthy' AND e.happened_at > after;
-      PERFORM public.alert_put(client, node, 'down', '', 'over', NULL, NULL, NULL, NULL, down_at, 'healthy');
+      PERFORM public.alert_put(client, node, 'down', '', 'over', NULL, NULL, NULL, NULL, down_at, CASE WHEN unsure_count = 0 THEN 'healthy' ELSE 'none_unhealthy' END);
     ELSIF answering AND cause IN ('service', 'unsure') THEN
       -- Not over, as not every service is known. But no service is said to be down any more
-      PERFORM public.alert_put(client, node, 'down', '', 'still', 'warning', 'answered', jsonb_build_object('cause', 'unsure', 'services', unsure_count), seen, seen, NULL);
+      PERFORM public.alert_put(client, node, 'down', '', 'still', 'warning', 'answered', jsonb_build_object('cause', 'unsure', 'services', unsure_count, 'unknown', unknown_before), seen, seen, NULL);
     ELSIF answering AND status IS NOT NULL THEN
       -- "No answer" or a fault: the node answers now, whatever it knows about its services
       PERFORM public.alert_put(client, node, 'down', '', 'over', NULL, NULL, NULL, NULL, seen, 'answered');
@@ -265,7 +267,7 @@ END $$;
 -- A payment that failed: the newest word about each customer of the site who became this client
 CREATE FUNCTION alerts_check_client(client text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 #variable_conflict use_column
-DECLARE client_state text; words record; old public.alerts;
+DECLARE client_state text; words record; old public.alerts; deleted boolean := false;
 BEGIN
   SELECT c.state INTO client_state FROM public.clients c WHERE c.id = client;
   IF client_state IS NULL THEN RETURN; END IF;
@@ -290,20 +292,32 @@ BEGIN
   SELECT count(*) AS n, count(*) FILTER (WHERE status = 'failed') AS failed, bool_or(status = 'failed' AND mode = 'live') AS live,
     min(at) FILTER (WHERE status = 'failed') AS failed_at, max(at) FILTER (WHERE status = 'failed') AS failed_last, max(at) AS at, (array_agg(status ORDER BY at DESC))[1] AS status
     INTO words FROM newest;
+  -- After a deletion, nothing of the alerts that closed before it is kept, as they may have come from what was deleted
+  DELETE FROM public.alerts a WHERE a.client_id = client AND a.node_id IS NULL AND a.closed_why <> 'deleted'
+    AND EXISTS (SELECT 1 FROM public.site_deletes d WHERE d.client_id = client AND d.received_at >= a.closed_at);
   SELECT a.* INTO old FROM public.alerts a WHERE a.client_id = client AND a.node_id IS NULL AND a.kind = 'payment' AND a.closed_at IS NULL;
+  IF old.n IS NOT NULL THEN
+    deleted := EXISTS (SELECT 1 FROM public.site_deletes d WHERE d.client_id = client AND d.received_at >= old.opened_at);
+  END IF;
   IF words.failed > 0 THEN
     PERFORM public.alert_put(client, NULL, 'payment', '', 'open', CASE WHEN words.live THEN 'bad' ELSE 'warning' END, 'site',
       jsonb_build_object('real', words.live), words.failed_at, words.failed_last, NULL);
+    -- Since when may have come from what was deleted
+    IF deleted THEN UPDATE public.alerts a SET since = words.failed_at, opened_at = now() WHERE a.n = old.n; END IF;
   ELSIF old.n IS NULL THEN
     RETURN;
+  -- The word that said it failed isn't here any more: the site had it deleted, or its customer is another client's now.
+  -- Looked at first: another customer's payment doesn't make this one work again
+  ELSIF NOT EXISTS (
+    SELECT 1 FROM public.site_customers c JOIN public.site_payments s USING (customer_id)
+      WHERE c.client_id = client AND s.happened_at = old.known_at AND s.contents->'payment'->>'status' = 'failed'
+    UNION ALL SELECT 1 FROM public.site_customers c JOIN public.site_requests r USING (customer_id)
+      WHERE c.client_id = client AND r.deleted_at IS NULL AND least(r.created_at, r.received_at) = old.known_at AND r.contents->'payment'->>'status' = 'failed'
+  ) THEN
+    PERFORM public.alert_put(client, NULL, 'payment', '', CASE WHEN deleted THEN 'deleted' ELSE 'drop' END, NULL, NULL, NULL, NULL, NULL, CASE WHEN NOT deleted THEN 'unlinked' END);
   ELSIF words.at >= old.known_at THEN
     PERFORM public.alert_put(client, NULL, 'payment', '', 'over', NULL, NULL, NULL, NULL, words.at,
       CASE WHEN words.status IN ('paid', 'trial') THEN 'paid' ELSE 'no_plan' END);
-  -- The word that said it failed isn't here any more: the site had it deleted, or its customer is another client's now
-  ELSIF EXISTS (SELECT 1 FROM public.site_deletes d WHERE d.client_id = client AND d.received_at >= old.opened_at) THEN
-    PERFORM public.alert_put(client, NULL, 'payment', '', 'deleted', NULL, NULL, NULL, NULL, NULL, NULL);
-  ELSE
-    PERFORM public.alert_put(client, NULL, 'payment', '', 'drop', NULL, NULL, NULL, NULL, NULL, 'unlinked');
   END IF;
 END $$;
 
@@ -341,7 +355,20 @@ CREATE TRIGGER alerts_of_payment AFTER INSERT ON site_payments FOR EACH ROW EXEC
 CREATE TRIGGER alerts_of_request AFTER INSERT ON site_requests FOR EACH ROW EXECUTE FUNCTION alerts_of_customer();
 CREATE TRIGGER alerts_of_link AFTER INSERT OR UPDATE ON site_customers FOR EACH ROW EXECUTE FUNCTION alerts_of_link();
 -- Triggers run in the order of their names: this one after the one that deletes (005)
-CREATE TRIGGER site_delete_then_alerts AFTER INSERT ON site_deletes FOR EACH ROW EXECUTE FUNCTION alerts_of_customer();
+-- A deletion has written its line in the record by now, and whoever marks an alert as seen or links a customer may hold what this
+-- needs while waiting for the record. So it gives way long before the database would call it a deadlock and fail one of the two
+CREATE FUNCTION alerts_of_delete() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET lock_timeout = '200ms' AS $$
+DECLARE one text;
+BEGIN
+  FOR one IN SELECT c.client_id FROM public.site_customers c WHERE c.customer_id = NEW.customer_id LOOP
+    BEGIN
+      PERFORM public.alerts_check_client(one);
+    EXCEPTION WHEN query_canceled OR others THEN RAISE WARNING 'alerts: a client could not be checked (%)', SQLSTATE;
+    END;
+  END LOOP;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER site_delete_then_alerts AFTER INSERT ON site_deletes FOR EACH ROW EXECUTE FUNCTION alerts_of_delete();
 
 -- As in 006, and at the end the node's alerts are worked out, in the same step
 CREATE OR REPLACE FUNCTION intake_events(node text, kid text, events jsonb, OUT taken int, OUT refused int)
@@ -378,5 +405,5 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION alert_turn, alert_num, alert_time, alert_put, alerts_check_node, alerts_check_client, alerts_try_node, alerts_try_client,
-  alerts_of_customer, alerts_of_link FROM PUBLIC;
+  alerts_of_customer, alerts_of_link, alerts_of_delete FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION alerts_check_node, alerts_check_client TO control_app;

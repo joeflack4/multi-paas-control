@@ -1,6 +1,7 @@
 /** Alerts across clients (docs/alerts.md): each kind, one alert for one problem, how it closes, order of events, rights and the call view. */
 import { generateKeyPairSync, randomBytes, type KeyObject } from 'node:crypto'
 import { copyFileSync, mkdtempSync, readdirSync } from 'node:fs'
+import { createServer, connect as connectTo, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Request, Response } from 'express'
@@ -8,6 +9,7 @@ import { afterEach, describe, expect, test } from 'vitest'
 import { checkAlerts } from '../../src/server/alerts.ts'
 import { connect } from '../../src/server/db.ts'
 import { createDatabase, migrate } from '../../src/server/migrate.ts'
+import { addLine } from '../../src/server/record.ts'
 import { seed, seedAlerts } from '../../src/server/seed.ts'
 import { publicText, signPass } from '../../src/shared/pass.ts'
 import { startStandin } from '../../src/standin/server.ts'
@@ -476,13 +478,25 @@ describe('what is said stays true', () => {
     expect(await w.kept()).toMatchObject([{ closed_why: 'answered' }])
   })
 
-  test('an unhealthy service that gets healthy while another isn’t known', async () => {
+  test('an unhealthy service that isn’t known any more stays open, as a warning', async () => {
     const w = await world()
-    await w.answers({ services: two('unhealthy', 'unknown') })
-    await w.answers({ services: two('healthy', 'unknown') })
+    await w.answers({ services: two('unhealthy', 'healthy') })
+    await w.answers({ services: two('unknown', 'healthy') })
     expect((await shown(w)).open).toMatchObject([{ title: 'Part of the node may be down', level: 'warning', detail: 'No service is said to be unhealthy now, but 1 service isn’t known' }])
     await w.answers({ services: two('healthy', 'healthy') })
     expect(await w.open()).toEqual([])
+  })
+
+  test('a service that is never known doesn’t keep the node down after an outage', async () => {
+    const w = await world()
+    await w.answers({ services: two('healthy', 'unknown') })
+    await w.answers({ services: two('unhealthy', 'unknown') })
+    await w.answers({ services: two('unknown', 'unknown') }) // One more than before
+    expect(await w.open()).toEqual(['down'])
+    await w.answers({ services: two('unhealthy', 'unknown') })
+    await w.answers({ services: two('healthy', 'unknown') })
+    expect(await w.open()).toEqual([])
+    expect((await shown(w)).closed[0]!.closed!.why).toMatch(/^No service is unhealthy now/)
   })
 
   test('a word from the node after the try that got no answer closes "no answer", until the next such try', async () => {
@@ -566,6 +580,59 @@ describe('a payment whose customer is moved or deleted', () => {
     expect((await shown(w)).closed).toMatchObject([{ detail: 'What it came from is deleted', closed: { why: 'What the site had sent about it was deleted' } }])
   })
 
+  test('deleted while another customer has paid: not said to work again, and closed ones are wiped too', async () => {
+    const w = await world()
+    const { site, customer } = await siteKeyOf(w)
+    const paying = madeUpCustomer({ company: 'B Shop', name: 'B Person', email: 'b@shop.example' })
+    for (const c of [customer, paying]) {
+      await site.request(c.newCustomer())
+      await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'shop')`, [c.customer_id])
+    }
+    await site.payment(paying.payment('paid', { at: at(HOUR / 2) }))
+    await site.payment(customer.payment('failed', { at: at(HOUR) }))
+    // Another's payment, newer than the failure: this one is still failed
+    await site.payment(paying.payment('paid'))
+    expect(await w.open()).toEqual(['payment'])
+    expect((await site.delete(customer.delete())).status).toBe(200)
+    expect(await w.kept()).toMatchObject([{ closed_why: 'deleted', facts: {} }])
+  })
+
+  test('a deletion wipes the closed ones also when none is open', async () => {
+    const w = await world()
+    const { site, customer } = await siteKeyOf(w)
+    await site.request(customer.newCustomer())
+    await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'shop')`, [customer.customer_id])
+    await site.payment(customer.payment('failed', { at: at(HOUR) }))
+    await site.payment(customer.payment('paid'))
+    expect(await w.kept()).toMatchObject([{ closed_why: 'paid' }])
+    expect((await site.delete(customer.delete())).status).toBe(200)
+    expect(await w.kept()).toEqual([])
+  })
+
+  test('the site’s delete gives way to someone who is marking the alert, succeeds, and the next look closes it', async () => {
+    const w = await world()
+    const { site, customer } = await siteKeyOf(w)
+    await site.request(customer.newCustomer())
+    await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'shop')`, [customer.customer_id])
+    await site.payment(customer.payment('failed'))
+    const marking = await w.db.connect()
+    try {
+      await marking.query('BEGIN')
+      await marking.query(`UPDATE alerts SET seen_at = now(), seen_by = 'Kim'`)
+      const began = Date.now()
+      const deleted = site.delete(customer.delete())
+      // Until the delete waits for what is held here: only then do the two need each other
+      await expect.poll(async () => (await w.owner.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%intake_delete%' AND pid <> pg_backend_pid()`)).rowCount, { interval: 5, timeout: 3000 }).toBe(1)
+      // As the route does next. Without the short wait this is a deadlock, and after a second the database fails one of the two
+      await addLine(marking, { person: { id: null, name: 'Kim' }, kind: 'alert.seen', what: 'Marked', outcome: 'ok' })
+      await marking.query('COMMIT')
+      expect((await deleted).status).toBe(200)
+      expect(Date.now() - began).toBeLessThan(900) // Before the database's own look for deadlocks
+    } finally { marking.release() }
+    expect(await w.open()).toEqual([])
+    expect(await w.kept()).toMatchObject([{ closed_why: 'deleted' }])
+  })
+
   test('the newest of two failed customers is the last word', async () => {
     const w = await world()
     await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ('c1', 'shop'), ('c2', 'shop')`)
@@ -579,6 +646,41 @@ describe('a payment whose customer is moved or deleted', () => {
 })
 
 describe('one look at a time', () => {
+  test('a connection that died fails its look, and the next one starts normally', async () => {
+    const w = await world()
+    await w.silent()
+    // Between the app and the database: what goes through it can be made to vanish
+    let dead = false
+    const sockets: Socket[] = []
+    const to = new URL(w.appUrl)
+    const proxy = createServer((from) => {
+      const real = connectTo(Number(to.port || 5432), to.hostname)
+      sockets.push(from, real)
+      let cut = false
+      from.on('data', (data) => { if (dead) cut = true; if (!cut) real.write(data) })
+      real.on('data', (data) => { if (!cut) from.write(data) })
+      for (const socket of [from, real]) socket.on('error', () => {}).on('close', () => { from.destroy(); real.destroy() })
+    })
+    await new Promise<void>((done) => proxy.listen(0, '127.0.0.1', done))
+    const url = new URL(to)
+    url.host = `127.0.0.1:${(proxy.address() as AddressInfo).port}`
+    const db = connect(url.href, 500)
+    try {
+      await checkAlerts(db)
+      dead = true
+      const stuck = checkAlerts(db)
+      const waiting = checkAlerts(db) // Shares the next one
+      await expect(stuck).rejects.toThrow('timeout')
+      dead = false
+      await expect(waiting).resolves.toEqual([])
+      await expect(checkAlerts(db)).resolves.toEqual([])
+    } finally {
+      await db.end()
+      for (const socket of sockets) socket.destroy()
+      proxy.close()
+    }
+  }, 30_000)
+
   test('a node whose turn is taken is left out and named, and holds up nothing', async () => {
     const w = await world()
     await other(w)

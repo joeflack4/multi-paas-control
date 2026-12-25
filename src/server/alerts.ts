@@ -65,6 +65,7 @@ const WHY = {
   new_day: 'A new day (UTC) began, so the count started again', not_waiting: 'No run has waited for an hour or more', paid: 'The site says that payment works again', no_plan: 'The site says there is no payment due any more',
   answered: 'The node answers again. How all its services are isn’t known', heard: 'The node sent word after the try that got no answer, so it runs. Control hasn’t asked it since',
   unlinked: 'The customer it was about isn’t linked to this client any more', deleted: 'What the site had sent about it was deleted',
+  none_unhealthy: 'No service is unhealthy now, as it last said, and no more are unknown than before',
 }
 const LIMITS: Record<string, string> = { usd_per_day: 'Today’s cost limit', usd_per_day_per_company: 'Today’s cost limit for one company' }
 
