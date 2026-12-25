@@ -26,9 +26,10 @@ export function Home() {
       <div className="head"><h1>Home</h1><p className="quiet">What needs you. From the last answers: no node is asked.</p></div>
       {home.error ? <ErrorBox error={home.error} onRetry={() => void home.refetch()} /> : null}
       {home.isPending ? <Skeleton rows={8} /> : null}
+      {/* Above the rest, and there also when the rest can't be loaded */}
+      <Boundary what="Alerts"><Alerts /></Boundary>
       {data ? (
         <>
-          <Boundary what="Alerts"><Alerts /></Boundary>
           {data.deletions?.length ? (
             <Boundary on={data}><section>
               <h2>Deleted by the site</h2>

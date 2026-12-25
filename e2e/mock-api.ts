@@ -58,7 +58,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     const taken = intake(key, body, options, q)
     if (taken) return taken
 
-    const theirs = alerts.handle(key, clients.view) ?? clients.handle(key, body) ?? acts.handle(key)
+    const theirs = alerts.handle(key, clients.view, q) ?? clients.handle(key, body) ?? acts.handle(key)
     if (theirs) return theirs
     if (key === 'GET /nodes') return ok({ nodes: clients.nodes() })
     const call = callAnswer({ ...world, nodes: clients.nodes() }, key, q)
@@ -144,5 +144,5 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     return ok({ runs: found.slice(from, from + limit).map(short), next: found.length > from + limit ? String(from + limit) : null })
   }
 
-  return { handle, acts, world, calls, bodies, clients }
+  return { handle, acts, world, calls, bodies, clients, alerts }
 }

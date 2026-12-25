@@ -62,6 +62,37 @@ test('home says when there is none', async ({ page }) => {
   await expect(page.locator('.count')).toHaveCount(0)
 })
 
+test('one that couldn’t be checked is named, and doesn’t look like none', async ({ page }) => {
+  const mock = await serve(page)
+  mock.alerts.unchecked.push({ client_id: 'pine-dental', client_name: 'Pine Dental', node_id: 'pine-dental-main', node_label: 'Main' })
+  await page.goto('/')
+  const alerts = page.getByRole('region', { name: 'Alerts' })
+  await expect(alerts).toContainText('Couldn’t be checked just now, so alerts may be missing or old: Pine Dental, Main.')
+  await expect(alerts).toContainText('No open alert among what could be checked.')
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAccessibleDescription('Some alerts couldn’t be checked')
+  await page.goto('/nodes/pine-dental-main')
+  await expect(page.getByRole('region', { name: 'Alerts' })).toContainText('Couldn’t be checked')
+  await page.goto('/nodes/harbor-books-main')
+  await expect(page.getByRole('heading', { name: /Harbor Books/ })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Alerts' })).toHaveCount(0)
+})
+
+test('alerts that can’t be loaded aren’t shown as none in the menu', async ({ page }) => {
+  await serve(page)
+  await page.route('**/api/alerts*', (route) => route.fulfill({ status: 500, json: { error: 'Something went wrong in Control.', code: 'failed' } }))
+  await page.goto('/')
+  await expect(page.getByRole('link', { name: 'Home', exact: true })).toHaveAccessibleDescription('Alerts couldn’t be loaded')
+  await expect(page.getByRole('region', { name: 'Alerts' }).getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Alerts' })).not.toContainText('No open alert')
+})
+
+test('alerts stay when the rest of Home can’t be loaded', async ({ page }) => {
+  await serve(page, { alerts: true })
+  await page.route('**/api/home', (route) => route.fulfill({ status: 500, json: { error: 'Something went wrong in Control.', code: 'failed' } }))
+  await page.goto('/')
+  await expect(page.getByRole('list', { name: 'Open alerts' }).locator('> li')).toHaveCount(6)
+})
+
 test('a viewer sees them and can’t mark them', async ({ page }) => {
   const mock = await serve(page, { alerts: true })
   mock.world.person!.role = 'viewer'
