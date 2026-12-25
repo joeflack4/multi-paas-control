@@ -263,3 +263,26 @@ export interface SiteRequestFull { payments_next: number | null }
 export interface Home { requests_more: boolean; requests_skipped: number; deletions_more: boolean }
 // GET  /api/requests?client&state&before             -> SiteRequests, newest first, without the deleted ones
 // GET  /api/requests/:request/payments?skip          -> SitePayments, newest first       GET /api/clients/:client/payments?skip -> SitePayments
+
+// --- Alerts across clients (docs/alerts.md)
+
+export type AlertKind = 'down' | 'failures' | 'limit' | 'approval' | 'payment'
+export interface Alert {
+  id: number
+  kind: AlertKind
+  level: 'bad' | 'warning'
+  client_id: string; client_name: string
+  node_id: string | null; node_label: string | null // Null for one about the client, such as a payment
+  title: string // What is wrong, in a few words
+  detail: string // The numbers, in plain words. Never anything that a node or a customer wrote
+  sure: string // How sure Control is, and why
+  since: string
+  known_at: string // The newest word that says it's so. Not "now": Control may not have asked since
+  cant_check: string | null // Why nothing newer can be known at the moment
+  to: string // Where to look, in the app
+  came_back: number // So often it was over for less than half an hour and came back
+  seen: { at: string; by: string } | null // Somebody marked it. It stays where it is
+  closed: { at: string; why: string } | null
+}
+// GET  /api/alerts                                  -> {open: Alert[], closed: Alert[]}   Worst first; closed in the last 7 days, newest first. Never asks a node
+// Helper: POST /api/clients/:client/alerts/:alert/seen {} -> {ok: true}                    Is in the record
