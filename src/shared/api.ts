@@ -193,7 +193,12 @@ export interface Alert {
   seen: { at: string; by: string } | null // Somebody marked it. It stays where it is
   closed: { at: string; why: string } | null
 }
-// GET  /api/alerts                                  -> {open: Alert[], closed: Alert[]}   Worst first; closed in the last 7 days, newest first. Never asks a node
+/** A node, or with `node_id` null a client, whose alerts couldn't be worked out just now: what is shown of it may be old or missing. */
+export interface Unchecked { client_id: string; client_name: string; node_id: string | null; node_label: string | null }
+/** `open` and `closed` hold at most 100 each. `open_total` counts all the open ones that were asked for. */
+export interface Alerts { open: Alert[]; closed: Alert[]; open_total: number; unchecked: Unchecked[] }
+// GET  /api/alerts?client&node                      -> Alerts. Worst first; closed in the last 7 days, newest first. Never asks a node.
+//                                                      With `node`, also what is about its client, such as a payment
 // Helper: POST /api/clients/:client/alerts/:alert/seen {} -> {ok: true}                    Is in the record
 
 // --- Requests from the public site, events from nodes, and setups
