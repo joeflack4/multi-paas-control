@@ -12,7 +12,7 @@ import { seed, seedAlerts } from '../../src/server/seed.ts'
 import { publicText, signPass } from '../../src/shared/pass.ts'
 import { startStandin } from '../../src/standin/server.ts'
 import { madeUpCustomer, newSiteKey, sitePublicKey, siteSender } from '../../src/standin/site.ts'
-import type { Alert } from '../../src/shared/api.ts'
+import type { Alert, Alerts } from '../../src/shared/api.ts'
 import { closeAll, fakeNode, record, server, status } from './helpers.ts'
 
 // Each test has a database of its own, and Postgres has only so many connections
@@ -263,7 +263,7 @@ describe('an approval that waits', () => {
     await w.sends(event('run_waiting', { run: hex() }, HOUR / 2))
     expect(await w.open()).toEqual([])
     await w.sends(event('run_waiting', { run }, 2 * HOUR))
-    expect((await w.joe.get('/api/alerts')).body.open).toMatchObject([{ kind: 'approval', sure: expect.stringMatching(/reported/) }])
+    expect((await w.joe.get('/api/alerts')).body.open).toMatchObject([{ kind: 'approval', sure: expect.stringMatching(/^May still wait/) }])
     await w.sends(event('run_failed', { run }))
     await w.answers()
     expect(await w.open()).toEqual([])
@@ -383,6 +383,264 @@ describe('with the made-up clients and nodes', () => {
   }, 60_000)
 })
 
+/** A second client with a node that doesn't answer, so that a test sees whether others are still served. */
+async function other(w: Awaited<ReturnType<typeof world>>) {
+  await w.owner.query(`INSERT INTO clients (id, name, state) VALUES ('other', 'Other Shop', 'active')`)
+  await w.owner.query(`INSERT INTO nodes (id, client_id, label, environment, base_url, database) VALUES ('other-main', 'other', 'main', 'test', 'https://other.example', 'Test')`)
+  await w.owner.query(`INSERT INTO node_snapshots (node_id, tried_at, problem) VALUES ('other-main', now(), 'unreachable')`)
+}
+const shown = async (w: Awaited<ReturnType<typeof world>>) => (await w.joe.get('/api/alerts')).body as Alerts
+/** Every check of this node fails, as with a fault in the rules. */
+const breakChecks = (w: Awaited<ReturnType<typeof world>>) => w.owner.query(`ALTER TABLE alerts ADD CONSTRAINT broken CHECK (node_id IS DISTINCT FROM 'shop-main') NOT VALID`)
+const eventsKept = async (w: Awaited<ReturnType<typeof world>>) => (await w.owner.query('SELECT count(*)::int AS n FROM node_events')).rows[0].n
+async function siteKeyOf(w: Awaited<ReturnType<typeof world>>) {
+  const key = newSiteKey()
+  const { kid, public_key } = sitePublicKey(key)
+  await w.owner.query('INSERT INTO site_keys (kid, public_key) VALUES ($1, $2)', [kid, public_key])
+  return { site: siteSender(w.url, key), customer: madeUpCustomer({ company: 'A Shop', name: 'A Person', email: 'a@shop.example' }) }
+}
+
+describe('a number that makes no sense, or a check that fails', () => {
+  test('a huge number in an answer or an event breaks nothing', async () => {
+    const w = await world()
+    await other(w)
+    await w.answers({ today: { usd: 1e308, usd_limit: 1e308 }, counts: counts({ failed_24h: 1e15, runs_24h: 1e15 }) })
+    expect((await w.joe.get('/api/alerts')).status).toBe(200)
+    expect(await w.open()).toContain('down') // The other client's
+    expect(await w.sends(event('service_unhealthy', { service: 'app' }), event('limit_reached', { limit: 'usd_per_day', used: 1e308, value: 1e308 }))).toBe(200)
+    expect(await eventsKept(w)).toBe(2)
+    const limit = (await shown(w)).open.find((a) => a.kind === 'limit')
+    expect(limit).toMatchObject({ detail: 'The node didn’t say how much' })
+    expect((await shown(w)).unchecked).toEqual([])
+    expect(await w.sends(event('connection_changed', { mode: 'off' }))).toBe(200)
+  })
+
+  test('a check that fails keeps what was sent, serves the others, and says which couldn’t be checked', async () => {
+    const w = await world()
+    await other(w)
+    await breakChecks(w)
+    expect(await w.sends(event('service_unhealthy', { service: 'app' }))).toBe(200)
+    expect(await eventsKept(w)).toBe(1)
+    const body = await shown(w)
+    expect(body.open).toMatchObject([{ client_id: 'other', kind: 'down' }])
+    expect(body.unchecked).toEqual([{ client_id: 'shop', client_name: 'Test Shop', node_id: 'shop-main', node_label: 'main' }])
+    await w.answers({ services: service('unhealthy') }) // "Check now" still works
+    expect((await w.joe.get('/api/alerts?client=other')).body.unchecked).toEqual([])
+    await w.joe.post('/api/clients/other/call-view')
+    expect((await shown(w)).unchecked).toEqual([])
+  })
+
+  test('a payment, a request and a link are kept when their check fails', async () => {
+    const w = await world()
+    const { site, customer } = await siteKeyOf(w)
+    await w.owner.query(`ALTER TABLE alerts ADD CONSTRAINT broken CHECK (kind <> 'payment') NOT VALID`)
+    const request = customer.newCustomer()
+    expect((await site.request(request)).status).toBe(201)
+    await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'shop')`, [customer.customer_id])
+    expect((await site.payment(customer.payment('failed'))).status).toBe(201)
+    expect((await w.owner.query('SELECT 1 FROM site_payments')).rowCount).toBe(1)
+    expect((await shown(w)).unchecked).toMatchObject([{ client_id: 'shop', node_id: null }])
+  })
+})
+
+describe('much from one node', () => {
+  test('many waiting and failed runs, also all of one id, are checked quickly', async () => {
+    const w = await world()
+    const fill = (type: string, n: number, run: string, ago: string) => w.owner.query(
+      `INSERT INTO node_events (node_id, id, type, data, at) SELECT 'shop-main', md5($1 || i), $1, jsonb_build_object('run', ${run}), now() - $2::interval - i * interval '1 second' FROM generate_series(1, ${n}) i`, [type, ago])
+    const quick = async () => {
+      const began = Date.now()
+      await w.db.query(`SELECT alerts_check_node('shop-main')`)
+      expect(Date.now() - began).toBeLessThan(3000)
+    }
+    await fill('run_failed', 10_000, `'x'`, '9 hours')
+    await fill('run_waiting', 9_900, `'x'`, '2 hours')
+    await quick()
+    expect(await w.open()).toEqual(['approval']) // Waiting again, after it failed
+    await w.owner.query('DELETE FROM node_events')
+    await fill('run_failed', 10_000, 'md5(i::text)', '9 hours')
+    await fill('run_waiting', 9_900, `md5((i + 7)::text)`, '10 hours')
+    await quick()
+  }, 30_000)
+})
+
+describe('what is said stays true', () => {
+  const two = (app: string, agents: string) => [...service(app), { name: 'agents', kind: 'worker', health: agents, detail: null }]
+
+  test('a node that answers again doesn’t stay "no answer", also with a service that isn’t known', async () => {
+    const w = await world()
+    await w.answers({ services: two('healthy', 'unknown') })
+    await w.silent()
+    await w.answers({ services: two('healthy', 'unknown') })
+    expect(await w.open()).toEqual([])
+    expect(await w.kept()).toMatchObject([{ closed_why: 'answered' }])
+  })
+
+  test('an unhealthy service that gets healthy while another isn’t known', async () => {
+    const w = await world()
+    await w.answers({ services: two('unhealthy', 'unknown') })
+    await w.answers({ services: two('healthy', 'unknown') })
+    expect((await shown(w)).open).toMatchObject([{ title: 'Part of the node may be down', level: 'warning', detail: 'No service is said to be unhealthy now, but 1 service isn’t known' }])
+    await w.answers({ services: two('healthy', 'healthy') })
+    expect(await w.open()).toEqual([])
+  })
+
+  test('a word from the node after the try that got no answer closes "no answer", until the next such try', async () => {
+    const w = await world()
+    await w.answers()
+    await w.silent()
+    await w.sends(event('started', { version: '1' }))
+    expect(await w.open()).toEqual([])
+    expect((await shown(w)).closed[0]!.closed!.why).toMatch(/^The node sent word/)
+    await w.silent()
+    expect(await w.open()).toEqual(['down'])
+    await w.sends(event('service_unhealthy', { service: 'app' }))
+    expect((await shown(w)).open).toMatchObject([{ kind: 'down', title: 'Part of the node is down' }])
+    await w.sends(event('service_healthy', { service: 'app' }))
+    expect(await w.open()).toEqual([])
+  })
+
+  test('a node whose clock is behind is still heard', async () => {
+    const w = await world()
+    const behind = 10 * 60_000
+    await w.answers({ now: at(behind) })
+    await w.sends(event('service_unhealthy', { service: 'app' }, behind - 1000))
+    expect(await w.open()).toEqual(['down'])
+    await w.sends(event('service_healthy', { service: 'app' }, behind - 2000))
+    expect(await w.open()).toEqual([])
+  })
+
+  test('an approval that may be decided by now isn’t called sure', async () => {
+    const w = await world()
+    // It had waited 3 minutes when the node answered, 62 minutes ago
+    await w.owner.query(`INSERT INTO node_snapshots (node_id, status, seen_at, tried_at) VALUES ('shop-main', $1, now() - interval '62 minutes', now() - interval '62 minutes')`,
+      [status({ now: at(62 * 60_000), counts: counts({ waiting: 1, oldest_waiting_at: at(65 * 60_000) }) })])
+    expect((await shown(w)).open).toMatchObject([{ kind: 'approval', title: 'An approval may be waiting long', sure: expect.stringMatching(/^May still wait/) }])
+    await w.answers({ counts: counts({ waiting: 1, oldest_waiting_at: at(2 * HOUR) }) })
+    expect((await shown(w)).open).toMatchObject([{ title: 'An approval waits long', sure: expect.stringMatching(/^Sure/) }])
+  })
+
+  test('a node that refuses Control’s key, or answers nonsense, is said as such', async () => {
+    const w = await world()
+    await w.silent()
+    w.node.answers['GET /status'] = (_req: Request, res: Response) => { res.status(401).json({ error: 'no', code: 'wrong_pass' }) }
+    await w.joe.post(`/api/nodes/${w.node.id}/refresh`)
+    expect((await shown(w)).open).toMatchObject([{ kind: 'down', title: 'Control can’t read the node', detail: 'It refused Control’s key' }])
+    w.node.answers['GET /status'] = (_req: Request, res: Response) => { res.send('nonsense') }
+    await w.joe.post(`/api/nodes/${w.node.id}/refresh`)
+    expect((await shown(w)).open).toMatchObject([{ detail: 'Its last answer made no sense' }])
+    expect(await w.kept()).toHaveLength(1)
+  })
+})
+
+describe('a payment whose customer is moved or deleted', () => {
+  test('linked to another client: the alert moves with it', async () => {
+    const w = await world()
+    await w.owner.query(`INSERT INTO clients (id, name, state) VALUES ('right', 'Right Shop', 'active')`)
+    const { site, customer } = await siteKeyOf(w)
+    const request = customer.newCustomer()
+    await site.request(request)
+    await site.payment(customer.payment('failed', { at: at(HOUR) }))
+    const link = (client_id: string) => w.joe.post(`/api/requests/${request.request_id}/client`, { client_id, name: null })
+    expect((await link('shop')).status).toBe(200)
+    expect((await link('right')).status).toBe(200)
+    expect(await w.kept()).toMatchObject([{ client_id: 'shop', closed_why: 'unlinked' }, { client_id: 'right', closed_at: null }])
+    await site.payment(customer.payment('paid'))
+    expect(await w.open()).toEqual([])
+  })
+
+  test('deleted at the site: closed, with nothing left of what it said', async () => {
+    const w = await world()
+    const { site, customer } = await siteKeyOf(w)
+    await site.request(customer.newCustomer())
+    await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'shop')`, [customer.customer_id])
+    const fail = (ago: number) => site.payment(customer.payment('failed', { at: at(ago) }))
+    await fail(30 * HOUR)
+    await site.payment(customer.payment('paid', { at: at(20 * HOUR) }))
+    await fail(10 * HOUR)
+    expect(await w.open()).toEqual(['payment'])
+    expect((await site.delete(customer.delete())).status).toBe(200)
+    expect(await w.kept()).toMatchObject([{ closed_why: 'deleted', facts: {}, level: 'warning' }])
+    const [row] = await w.kept()
+    for (const at of [row.since, row.known_at, row.opened_at]) expect(Date.now() - at.getTime()).toBeLessThan(60_000)
+    expect((await shown(w)).closed).toMatchObject([{ detail: 'What it came from is deleted', closed: { why: 'What the site had sent about it was deleted' } }])
+  })
+
+  test('the newest of two failed customers is the last word', async () => {
+    const w = await world()
+    await w.owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ('c1', 'shop'), ('c2', 'shop')`)
+    const failed = (c: string, ago: string) => w.owner.query(`INSERT INTO site_payments (event_id, customer_id, contents, contents_sha256, at) VALUES ($1, $2, '{"payment": {"status": "failed", "mode": "live"}}', '', now() - $3::interval)`, [hex(), c, ago])
+    await failed('c1', '5 hours')
+    await failed('c2', '1 hour')
+    const [alert] = (await shown(w)).open
+    expect(Date.now() - Date.parse(alert!.known_at)).toBeLessThan(1.5 * HOUR)
+    expect(Date.now() - Date.parse(alert!.since)).toBeGreaterThan(4.5 * HOUR)
+  })
+})
+
+describe('one look at a time', () => {
+  test('a node whose turn is taken is left out and named, and holds up nothing', async () => {
+    const w = await world()
+    await other(w)
+    const holder = await w.intakeDb.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query('SELECT * FROM intake_events($1, $2, $3)', ['shop-main', 'ev', JSON.stringify([event('started')])])
+      const began = Date.now()
+      const many = Promise.all(Array.from({ length: 25 }, () => shown(w)))
+      expect((await w.joe.get('/api/health')).status).toBe(200)
+      for (const body of await many) {
+        expect(body.unchecked).toMatchObject([{ node_id: 'shop-main' }])
+        expect(body.open).toMatchObject([{ client_id: 'other' }])
+      }
+      expect(Date.now() - began).toBeLessThan(5000)
+    } finally {
+      await holder.query('ROLLBACK')
+      holder.release()
+    }
+    expect((await shown(w)).unchecked).toEqual([])
+  })
+})
+
+describe('seen, a new day, and long lists', () => {
+  test('a warning that gets worse, or one that comes back, isn’t seen any more', async () => {
+    const w = await world()
+    const use = (usd: number) => w.answers({ today: { usd, usd_limit: 10 } })
+    const mark = async () => { const [a] = (await shown(w)).open; await w.joe.post(`/api/clients/shop/alerts/${a!.id}/seen`) }
+    const seen = async () => (await shown(w)).open.map((a) => [a.level, !!a.seen])
+    await use(8); await mark()
+    await use(10)
+    expect(await seen()).toEqual([['bad', false]])
+    await mark()
+    await use(9) // Less bad stays seen
+    expect(await seen()).toEqual([['warning', true]])
+    await use(1); await use(9)
+    expect(await seen()).toEqual([['warning', false]])
+  })
+
+  test('a limit of yesterday that was closed doesn’t come back as today’s', async () => {
+    const w = await world()
+    const use = (usd: number) => w.answers({ today: { usd, usd_limit: 10 } })
+    await use(9); await use(1)
+    // As if both were yesterday, and it closed a moment ago
+    await w.owner.query(`UPDATE alerts SET known_at = known_at - interval '1 day', since = since - interval '1 day'`)
+    await use(9)
+    expect(await w.kept()).toMatchObject([{ closed_why: 'below_limit' }, { closed_at: null, came_back: 0 }])
+  })
+
+  test('many of one client hide none of another’s, and the number counts them all', async () => {
+    const w = await world()
+    await w.owner.query(`INSERT INTO clients (id, name, state) VALUES ('b', 'B', 'active')`)
+    await w.owner.query(`INSERT INTO alerts (client_id, node_id, kind, level, sure, facts, since, known_at, closed_at, closed_why) SELECT 'shop', 'shop-main', 'down', 'bad', 'answered', '{}', now(), now(), now(), 'healthy' FROM generate_series(1, 100)`)
+    await w.owner.query(`INSERT INTO alerts (client_id, kind, level, sure, facts, since, known_at, closed_at, closed_why) VALUES ('b', 'payment', 'bad', 'site', '{}', now(), now(), now() - interval '1 day', 'paid')`)
+    await w.owner.query(`INSERT INTO nodes (id, client_id, label, environment, base_url, database) SELECT 'n' || i, 'shop', 'n' || i, 'test', 'https://x.example', 'T' FROM generate_series(1, 101) i`)
+    await w.owner.query(`INSERT INTO node_snapshots (node_id, tried_at, problem) SELECT id, now(), 'unreachable' FROM nodes WHERE id <> 'shop-main'`)
+    expect((await w.joe.get('/api/alerts?client=b')).body.closed).toMatchObject([{ client_id: 'b' }])
+    const all = await shown(w)
+    expect([all.open.length, all.open_total]).toEqual([100, 101])
+  }, 30_000)
+})
+
 describe('the migration on a filled database', () => {
   test('keeps what is there, makes alerts from it, and the intake goes on', async () => {
     const url = new URL(process.env.TEST_DATABASE_URL!)
@@ -403,7 +661,8 @@ describe('the migration on a filled database', () => {
       await owner.query(`INSERT INTO nodes (id, client_id, label, environment, base_url, database) VALUES ('shop-main', 'shop', 'main', 'test', 'https://node.example', 'Test')`)
       await owner.query(`INSERT INTO node_snapshots (node_id, status, seen_at, tried_at, problem) VALUES ('shop-main', $1, now() - interval '1 day', now(), 'unreachable')`,
         [status({ counts: counts({ failed_24h: 9, waiting: 1, oldest_waiting_at: at(30 * HOUR) }) })])
-      await owner.query(`INSERT INTO node_events (node_id, id, type, data, at) VALUES ('shop-main', $1, 'run_failed', '{}', now())`, [hex()])
+      // From before the try that got no answer
+      await owner.query(`INSERT INTO node_events (node_id, id, type, data, at, received_at) VALUES ('shop-main', $1, 'run_failed', '{}', now() - interval '1 hour', now() - interval '1 hour')`, [hex()])
       await owner.query(`INSERT INTO node_event_keys (node_id, kid, public_key) VALUES ('shop-main', 'ev', 'x')`)
 
       expect(await migrate(url.href.replace('control_intake@', `${new URL(process.env.TEST_DATABASE_URL!).username}@`))).toContain('007_alerts.sql')
