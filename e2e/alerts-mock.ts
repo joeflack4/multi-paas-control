@@ -1,5 +1,5 @@
 // The alerts part of the made-up server (mock-api.ts).
-import type { Alert } from '../src/shared/api.ts'
+import type { Alert, Unchecked } from '../src/shared/api.ts'
 import type { World } from './fixtures.ts'
 import type { Reply } from './mock-api.ts'
 
@@ -23,11 +23,16 @@ export function alertsMock(world: World, on: boolean) {
   const closed: Alert[] = on ? [
     alert(7, 'harbor-books-main', { kind: 'failures', level: 'bad', title: 'Many runs fail', detail: '5 of 8 runs failed in 24 hours', closed: { at: at(200), why: 'Few runs fail now: under 3, or under one in ten' } }),
   ] : []
+  const unchecked: Unchecked[] = []
   return {
-    open,
-    handle(key: string, view: string | null): Reply | null {
+    open, unchecked,
+    handle(key: string, view: string | null, query: URLSearchParams): Reply | null {
       const mine = (a: Alert) => !view || a.client_id === view
-      if (key === 'GET /alerts') return { status: 200, body: { open: open.filter(mine), closed: closed.filter(mine) } }
+      if (key === 'GET /alerts') {
+        const client = query.get('client'), node = query.get('node')
+        const asked = (a: Alert) => mine(a) && (!client || a.client_id === client) && (!node || a.node_id === null || a.node_id === node)
+        return { status: 200, body: { open: open.filter(asked), closed: closed.filter(asked), open_total: open.filter(asked).length, unchecked: unchecked.filter((u) => (!view || u.client_id === view) && (!client || u.client_id === client) && (!node || u.node_id === null || u.node_id === node)) } }
+      }
       const seen = /^POST \/clients\/[^/]+\/alerts\/(\d+)\/seen$/.exec(key)
       if (!seen) return null
       const found = open.find((a) => a.id === Number(seen[1]))

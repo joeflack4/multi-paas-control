@@ -28,7 +28,11 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
   const { key } = useLocation()
   const [error, setError] = useState<unknown>(null)
   const leave = () => { setError(null); signOut().catch(setError) }
-  const open = useAlerts().data?.open.length ?? 0
+  // A look that failed isn't "none"
+  const alerts = useAlerts()
+  const open = alerts.data?.open_total ?? 0
+  const unsure = alerts.isError ? 'Alerts couldn’t be loaded' : alerts.data?.unchecked.length ? 'Some alerts couldn’t be checked' : null
+  const said = [open ? (open === 1 ? '1 open alert' : `${open} open alerts`) : null, unsure].filter(Boolean).join('. ')
   // Never a client's name in a title: titles are kept in the browser's history and suggested in its address bar
   useEffect(() => { document.title = view ? 'Call view · MultiPaaS Control' : 'MultiPaaS Control' }, [!!view])
   return (
@@ -40,11 +44,11 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
           {demo ? <DemoMark /> : null}
         </div>
         <nav aria-label="Menu">
-          {MENU.filter((item) => !view || item.inView).map((item) => item.to === '/' && open ? (
+          {MENU.filter((item) => !view || item.inView).map((item) => item.to === '/' && said ? (
             // The link keeps its name. The number is said after it
             <NavLink key={item.to} to={item.to} end aria-label={item.label} aria-describedby="alert-count">
-              {item.label}<span className="count" aria-hidden="true">{open}</span>
-              <span id="alert-count" className="hidden">{open === 1 ? '1 open alert' : `${open} open alerts`}</span>
+              {item.label}<span className="count" aria-hidden="true">{open || ''}{unsure ? '?' : ''}</span>
+              <span id="alert-count" className="hidden">{said}</span>
             </NavLink>
           ) : <NavLink key={item.to} to={item.to} end={item.to === '/'}>{item.label}</NavLink>)}
         </nav>

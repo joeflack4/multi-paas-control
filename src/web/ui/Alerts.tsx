@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import type { Alert } from '../../shared/api.ts'
 import { useAlerts, useMarkSeen } from '../data/alerts.ts'
 import { useSession } from '../data/auth.ts'
-import { ErrorBox, Skeleton } from './basics.tsx'
+import { ErrorBox, Notice, Skeleton } from './basics.tsx'
 import { Badge } from './Badge.tsx'
 import { Time } from './Time.tsx'
 
@@ -35,14 +35,11 @@ function Card({ alert, writer }: { alert: Alert; writer: boolean }) {
 
 /** The open alerts, of everybody or of one client or node, and what closed by itself lately. On a client's or node's page only if there's one. */
 export function Alerts({ client, node }: { client?: string; node?: string }) {
-  const alerts = useAlerts()
+  const alerts = useAlerts(client, node)
   const role = useSession().data?.person?.role
   const writer = role === 'owner' || role === 'helper'
-  // A node's page also shows what is about its client, such as a payment
-  const mine = (a: Alert) => (!client || a.client_id === client) && (!node || a.node_id === null || a.node_id === node)
-  const open = alerts.data?.open.filter(mine) ?? []
-  const closed = alerts.data?.closed.filter(mine) ?? []
-  if ((client || node) && !alerts.error && !open.length && !closed.length) return null
+  const { open = [], closed = [], unchecked = [], open_total = 0 } = alerts.data ?? {}
+  if ((client || node) && !alerts.error && !open.length && !closed.length && !unchecked.length) return null
   return (
     <section aria-label="Alerts">
       <h2>Alerts</h2>
@@ -50,8 +47,14 @@ export function Alerts({ client, node }: { client?: string; node?: string }) {
       {alerts.isPending ? <Skeleton rows={2} /> : null}
       {alerts.data ? (
         <>
+          {unchecked.length ? (
+            <Notice tone="warn">
+              Couldn’t be checked just now, so alerts may be missing or old: {unchecked.map((u) => `${u.client_name}${u.node_label ? `, ${u.node_label}` : ''}`).join('; ')}.
+            </Notice>
+          ) : null}
           {open.length ? <ul className="cards" aria-label="Open alerts">{open.map((a) => <Card key={a.id} alert={a} writer={writer} />)}</ul>
-            : <p className="empty">No open alert.</p>}
+            : <p className="empty">{unchecked.length ? 'No open alert among what could be checked.' : 'No open alert.'}</p>}
+          {open_total > open.length ? <p>{open_total - open.length} more open alerts aren’t shown. They are on the client’s and node’s pages.</p> : null}
           {closed.length ? (
             <details>
               <summary>Closed by themselves in the last 7 days ({closed.length})</summary>
