@@ -157,6 +157,9 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
   const queue = ['/', '/clients', '/nodes', '/record']
   const seen = new Set(queue)
   const kinds = new Map<string, number>()
+  // The same page with another filter has the same choices, and what every page has, such as "Start a call", is pressed on two of them
+  const chosen = new Set<string>()
+  const pressed = new Map<string, number>()
   let opened = 0
   for (let address = queue.shift(); address; address = queue.shift()) {
     const open = async () => { typed = address!; await page.goto(address!); await settled(page) }
@@ -175,7 +178,9 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
     // One letter that is in nearly every name, in each field that filters
     for (const field of await page.locator('main input[type=search], form.filters input:not([type=datetime-local], [type=radio])').all()) if (await field.isVisible() && await field.isEnabled()) await field.fill('e')
     await look(`${address}, typed`)
-    const selects = await page.locator('main select').count()
+    const kind = address.replace(/\?.*/, '').replace(/[0-9a-f]{32}/, 'run')
+    const selects = chosen.has(kind) ? 0 : await page.locator('main select').count()
+    chosen.add(kind)
     for (let n = 0; n < selects; n++) {
       await open()
       const values = await page.locator('main select').nth(n).locator('option').evaluateAll((all) => all.map((o) => (o as HTMLOptionElement).value))
@@ -189,9 +194,11 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
     await open()
     const names = await page.locator('main button:visible:enabled').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label') ?? b.textContent!.trim()))
     for (const name of new Set(names)) {
+      if ((pressed.get(name) ?? 0) >= 2) continue
       const button = page.locator('main').getByRole('button', { name, exact: true }).or(page.locator('main').getByRole('switch', { name, exact: true })).first()
       if (!await button.isVisible() || !await button.isEnabled()) continue
       await button.click()
+      pressed.set(name, (pressed.get(name) ?? 0) + 1)
       opened++
       await settled(page)
       await look(`${address}, after “${name}”`)
@@ -203,6 +210,7 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
     }
   }
   expect(opened).toBeGreaterThan(30)
+  expect(pressed.size).toBeGreaterThan(20)
   for (const some of [`/clients/${OWN}`, `/nodes/${OWN}-main`, `/nodes/${OWN}-main/runs`, `/nodes/${OWN}-main/charts`, `/nodes/${OWN}-main/agents`, `/nodes/${OWN}-main/limits`, `/nodes/${OWN}-main/record`]) expect([...seen]).toContain(some)
   expect([...seen].some((href) => /\/runs\/[0-9a-f]{32}$/.test(href))).toBe(true)
   await Promise.all(answers)
