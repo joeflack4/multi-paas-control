@@ -5,6 +5,7 @@ import { named } from '../../../shared/quote.ts'
 import { sentence, whole } from '../../data/format.ts'
 import { useNode, useRefresh } from '../../data/nodes.ts'
 import { Mark, useHidden } from '../../data/view.tsx'
+import { Alerts } from '../../ui/Alerts.tsx'
 import { ErrorBox, Facts, Skeleton } from '../../ui/basics.tsx'
 import { Badge, StateBadge } from '../../ui/Badge.tsx'
 import { Boundary } from '../../ui/Boundary.tsx'
@@ -107,6 +108,7 @@ export function NodePage() {
             </p>
           </div>
           <CallControls clientId={node.data.client_id} clientName={node.data.client_name} nodeId={node.data.id} />
+          <Boundary what="Alerts"><Alerts client={node.data.client_id} node={node.data.id} /></Boundary>
           <Boundary what="The state of the node" on={node.data}><Top key={id} node={node.data} /></Boundary>
           <nav className="tabs" aria-label="Parts of this node">
             {TABS.map((tab) => <NavLink key={tab.to} to={tab.to} end={tab.end}>{tab.label}</NavLink>)}

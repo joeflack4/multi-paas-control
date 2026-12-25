@@ -1,6 +1,7 @@
 // A small stand-in for Control's own server, as src/shared/api.ts describes it.
 import type { ActionPreview, ActionRequest, ActionResult, RunLine } from '../src/shared/api.ts'
 import { actMock } from './act-mock.ts'
+import { alertsMock } from './alerts-mock.ts'
 import { callAnswer } from './call-mock.ts'
 import { intakeMock } from './intake-fixtures.ts'
 import { makeWorld, owner, type World } from './fixtures.ts'
@@ -12,6 +13,7 @@ export interface MockOptions {
   passkey?: boolean // The preview says it's risky
   junk?: number // So many more requests from the site
   skipped?: number // So many requests that can't be shown
+  alerts?: boolean // Some open alerts, and a closed one
 }
 
 const ok = (body: unknown): Reply => ({ status: 200, body })
@@ -28,6 +30,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
   let again = options.confirm === 'passkey_needed_once'
   const clients = mockClients(world, options)
   const acts = actMock(world)
+  const alerts = alertsMock(world, !!options.alerts)
 
   const session = () => ok({ person: world.person, setup: world.setup, demo: world.demo, call_view: world.person ? clients.callView() : null })
   const short = (run: RunLine & { steps?: unknown }): RunLine => {
@@ -55,7 +58,7 @@ export function createMock(options: MockOptions = {}, world: World = makeWorld()
     const taken = intake(key, body, options, q)
     if (taken) return taken
 
-    const theirs = clients.handle(key, body) ?? acts.handle(key)
+    const theirs = alerts.handle(key, clients.view) ?? clients.handle(key, body) ?? acts.handle(key)
     if (theirs) return theirs
     if (key === 'GET /nodes') return ok({ nodes: clients.nodes() })
     const call = callAnswer({ ...world, nodes: clients.nodes() }, key, q)

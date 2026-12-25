@@ -40,7 +40,7 @@ const SURE = {
 }
 const WHY = {
   healthy: 'The node is healthy again, as it last said', switched_off: 'The client switched the connection off, so it isn’t counted as down. How the node is isn’t known',
-  client_paused: 'The client is paused', client_ended: 'The client has ended', fewer_failures: 'Fewer than a quarter of the runs fail now', below_limit: 'Below 80% of the limit now',
+  client_paused: 'The client is paused', client_ended: 'The client has ended', fewer_failures: 'Few runs fail now: under 3, or under one in ten', below_limit: 'Below 80% of the limit now',
   new_day: 'A new day (UTC) began, so the count started again', not_waiting: 'No run has waited for an hour or more', paid: 'The site says that payment works again', no_plan: 'The site says there is no payment due any more',
 }
 const LIMITS: Record<string, string> = { usd_per_day: 'Today’s cost limit', usd_per_day_per_company: 'Today’s cost limit for one company' }
@@ -57,7 +57,7 @@ function words({ kind, what, facts, node_id, client_id }: Row): Pick<Alert, 'tit
   }
   if (kind === 'failures') {
     const failed = n('failed') ?? 0, runs = n('runs')
-    return { title: 'Many runs fail', detail: runs === null ? `${plural(failed, 'run')} failed in the last hour` : `${failed} of ${plural(runs, 'run')} failed in 24 hours`, to: `${node}/runs?status=failed` }
+    return { title: 'Many runs fail', detail: runs === null ? `${plural(failed, 'run')} failed within an hour` : `${failed} of ${plural(runs, 'run')} failed in 24 hours`, to: `${node}/runs?status=failed` }
   }
   if (kind === 'limit') {
     const used = n('used'), top = n('limit')
@@ -89,15 +89,15 @@ const toAlert = (row: Row): Alert => ({
   closed: row.closed_at ? { at: row.closed_at.toISOString(), why: WHY[row.closed_why!] } : null,
 })
 
-/** `where` is written here and never comes from outside. */
-async function alertsWhere(db: Client, where: string, order: string, only: string | null): Promise<Alert[]> {
+/** `where` and `order` are written here and never come from outside. $1 is the only client, or null; `values` follow. */
+async function alertsWhere(db: Client, where: string, order: string, only: string | null, values: unknown[] = []): Promise<Alert[]> {
   const { rows } = await db.query<Row>(
     `SELECT a.n AS id, a.kind, a.what, a.level, a.sure, a.facts, a.client_id, c.name AS client_name, a.node_id, n.label AS node_label,
        a.since, a.known_at, a.came_back, a.closed_at, a.closed_why, a.seen_at, a.seen_by, s.problem,
        coalesce(s.problem = 'switched_off', false) OR coalesce(o.off AND o.at > coalesce(s.tried_at, '-infinity'), false) AS off
      FROM alerts a JOIN clients c ON c.id = a.client_id LEFT JOIN nodes n ON n.id = a.node_id
        LEFT JOIN node_snapshots s ON s.node_id = a.node_id LEFT JOIN node_said_off o ON o.node_id = a.node_id
-     WHERE ${where} AND ($1::text IS NULL OR a.client_id = $1) ORDER BY ${order} LIMIT 100`, [only])
+     WHERE ${where} AND ($1::text IS NULL OR a.client_id = $1) ORDER BY ${order} LIMIT 100`, [only, ...values])
   return rows.map(toAlert)
 }
 
@@ -116,7 +116,7 @@ export const alertRoutes = () => [
   // The address names the client, so that the call view refuses another's (call-view.ts)
   route('post', '/api/clients/:client/alerts/:alert/seen', { role: 'helper' }, z.strictObject({ client: z.string().min(1).max(80), alert: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
     async ({ db, person }, { client, alert }) => tx(db, async (sql) => {
-      const [found] = await alertsWhere(sql, `a.closed_at IS NULL AND a.n = ${Number(alert)}`, 'a.n', client)
+      const [found] = await alertsWhere(sql, 'a.closed_at IS NULL AND a.n = $2', 'a.n', client, [alert])
       if (!found) throw new Refused(404, 'not_found', 'There is no such open alert')
       const { rowCount } = await sql.query('UPDATE alerts SET seen_at = now(), seen_by = $2 WHERE n = $1 AND seen_at IS NULL', [alert, person.name])
       // Only the first time: it's seen already, and the record has who saw it

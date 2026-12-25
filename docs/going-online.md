@@ -359,4 +359,4 @@ If you think Control was broken into: cut it off the internet, then have each cl
 - Whether Google's sign-in gate works with Google's own sign-in screen for Joe's account, or needs one set up by hand. It depends on the account being in the organization.
 - Whether `CONTROL_TRUSTED_PROXIES=1` is right behind Cloud Run with the gate. If it's wrong, the limit on sign-in tries counts the wrong address.
 - How the database is backed up elsewhere, and a tried restore.
-- The service sleeps when nobody uses it (`--min-instances 0`). Work on a timer, such as future alerts, needs something else then.
+- The service sleeps when nobody uses it (`--min-instances 0`). Work on a timer needs something else then: [alerts](alerts.md) are only worked out when something arrives or somebody looks.

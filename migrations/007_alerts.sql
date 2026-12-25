@@ -74,6 +74,7 @@ BEGIN
   UPDATE public.alerts a SET closed_at = NULL, closed_why = NULL, came_back = a.came_back + 1, level = level, sure = sure, facts = facts, known_at = known
     WHERE a.n = (SELECT b.n FROM public.alerts b
       WHERE b.client_id = client AND b.node_id IS NOT DISTINCT FROM node AND b.kind = kind AND b.what = what AND b.closed_at > now() - interval '30 minutes'
+        AND b.closed_why <> 'new_day' -- Yesterday's limit is another problem than today's
       ORDER BY b.closed_at DESC LIMIT 1);
   IF FOUND THEN RETURN; END IF;
   INSERT INTO public.alerts (client_id, node_id, kind, what, level, sure, facts, since, known_at)
@@ -154,7 +155,7 @@ BEGIN
     END IF;
   END IF;
 
-  -- ---- Many failures: at least 3 and half of the runs of the last 24 hours, or 5 that the node reported in the last hour
+  -- ---- Many failures: at least 5 and a quarter of the runs of the last 24 hours, or 5 that the node reported in the last hour
 
   SELECT count(DISTINCT coalesce(e.data->>'run', e.id)), min(e.happened_at), max(e.happened_at) INTO event_count, event_first, event_last
     FROM public.node_events e WHERE e.node_id = node AND e.type = 'run_failed' AND e.happened_at > greatest(after, now() - interval '1 hour');
@@ -162,12 +163,12 @@ BEGIN
   runs := public.alert_num(status->'counts'->'runs_24h');
   IF event_count >= 5 THEN
     PERFORM public.alert_put(client, node, 'failures', '', 'open', 'bad', 'reported', jsonb_build_object('failed', event_count), event_first, event_last, NULL);
-  ELSIF failed >= 3 AND failed * 2 >= runs THEN
+  ELSIF failed >= 5 AND failed * 4 >= runs THEN
     PERFORM public.alert_put(client, node, 'failures', '', 'open', 'bad', 'answered', jsonb_build_object('failed', failed, 'runs', runs), seen, seen, NULL);
-  ELSIF answering AND (failed < 3 OR failed * 4 < runs) THEN
+  ELSIF answering AND (failed < 3 OR failed * 10 < runs) THEN
     PERFORM public.alert_put(client, node, 'failures', '', 'over', NULL, NULL, NULL, NULL, seen, 'fewer_failures');
   ELSIF answering AND failed IS NOT NULL THEN
-    -- Between a quarter and half: an open one stays open, with what is so now
+    -- Fewer than opens one, but not few: an open one stays open, with what is so now
     PERFORM public.alert_put(client, node, 'failures', '', 'still', 'bad', 'answered', jsonb_build_object('failed', failed, 'runs', runs), seen, seen, NULL);
   END IF;
 

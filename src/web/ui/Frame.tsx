@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import type { CallView, Person } from '../../shared/api.ts'
+import { useAlerts } from '../data/alerts.ts'
 import { signOut } from '../data/auth.ts'
 import { sentence } from '../data/format.ts'
 import { ErrorBox } from './basics.tsx'
@@ -8,7 +9,7 @@ import { Boundary } from './Boundary.tsx'
 import { CallBar, ViewBanner } from './Calls.tsx'
 import { ThemeSwitch } from './ThemeSwitch.tsx'
 
-// Alerts and Settings join this list when their pages exist.
+// Settings joins this list when its page exists. Alerts are on Home, with their number beside it.
 // `inView`: it shows nothing of other clients, so it stays in the menu during the call view.
 const MENU = [
   { to: '/', label: 'Home', inView: true },
@@ -27,6 +28,7 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
   const { key } = useLocation()
   const [error, setError] = useState<unknown>(null)
   const leave = () => { setError(null); signOut().catch(setError) }
+  const open = useAlerts().data?.open.length ?? 0
   // Never a client's name in a title: titles are kept in the browser's history and suggested in its address bar
   useEffect(() => { document.title = view ? 'Call view · MultiPaaS Control' : 'MultiPaaS Control' }, [!!view])
   return (
@@ -38,7 +40,13 @@ export function Frame({ person, demo, view }: { person: Person; demo: boolean; v
           {demo ? <DemoMark /> : null}
         </div>
         <nav aria-label="Menu">
-          {MENU.filter((item) => !view || item.inView).map((item) => <NavLink key={item.to} to={item.to} end={item.to === '/'}>{item.label}</NavLink>)}
+          {MENU.filter((item) => !view || item.inView).map((item) => item.to === '/' && open ? (
+            // The link keeps its name. The number is said after it
+            <NavLink key={item.to} to={item.to} end aria-label={item.label} aria-describedby="alert-count">
+              {item.label}<span className="count" aria-hidden="true">{open}</span>
+              <span id="alert-count" className="hidden">{open === 1 ? '1 open alert' : `${open} open alerts`}</span>
+            </NavLink>
+          ) : <NavLink key={item.to} to={item.to} end={item.to === '/'}>{item.label}</NavLink>)}
         </nav>
         <div className="who">
           <span><strong>{person.name}</strong> <span className="quiet">{sentence(person.role)}</span></span>

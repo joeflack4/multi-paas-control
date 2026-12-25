@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 import type { ClientDetail, ClientState, Contact, NodeLine, Note, Problem } from '../../shared/api.ts'
 import { useSession } from '../data/auth.ts'
+import { Alerts } from '../ui/Alerts.tsx'
 import { CLIENT_STATES, localTime, PROBLEM_STATES, save, useClient } from '../data/clients.ts'
 import { ErrorBox, Facts, Skeleton } from '../ui/basics.tsx'
 import { Badge, StateBadge, type Icon, type Tone } from '../ui/Badge.tsx'
@@ -114,6 +115,7 @@ function Body({ data }: { data: ClientDetail }) {
         <p><ClientBadge state={client.state} /></p>
       </div>
       <CallControls clientId={client.id} clientName={client.name} />
+      <Boundary what="Alerts"><Alerts client={client.id} /></Boundary>
       <Facts items={[
         ['Plan', client.plan || '—'],
         ['Time there', client.time_zone ? <>{localTime(client.time_zone, now)}<span className="sub">{client.time_zone}</span></> : '—'],
