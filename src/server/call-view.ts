@@ -13,7 +13,7 @@ const OPEN = new Set([
 /** Answer for many clients, so each of these gets `ctx.only` and answers for that one. Add a route here only if it does. */
 const NARROWED = new Set([
   'get /api/nodes', 'get /api/clients', 'get /api/home', 'get /api/record',
-  'get /api/calls/current', 'post /api/calls/current/notes', 'post /api/calls/current/end',
+  'get /api/calls/current', 'post /api/calls/current/notes', 'post /api/calls/current/end', 'get /api/alerts',
 ])
 
 const ofNode = async (db: Client, node: unknown) =>
