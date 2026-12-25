@@ -29,7 +29,7 @@ The limits for one run and the runs a minute make no alert: a run that they stop
 - **Seen:** helpers and owners can mark one as seen. It stays where it is, and the record says who. A warning that becomes a problem isn't seen any more.
 - **Deleted:** when the site has what it sent deleted, the alert keeps only that it was closed, and the payment alerts of that client that had closed before go, also when none is open. The delete waits for nobody: if somebody is just marking the alert, it closes at the next look.
 - **Numbers that make no sense** (below 0, or above a million million) count as not said.
-- **Call view:** only that client's alerts are sent.
+- **Call view:** only that client's alerts are worked out and sent.
 - **No text:** an alert holds numbers and known words only. No name of a service or an agent, and nothing that a user or a customer wrote.
 - Closed ones show for 7 days, and are deleted after 90.
 

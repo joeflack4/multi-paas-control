@@ -18,7 +18,7 @@ const settled = async (page: Page) => {
 }
 
 test('nothing of another client is anywhere in the call view', async ({ page, context, baseURL }) => {
-  test.setTimeout(180_000)
+  test.setTimeout(300_000)
   const { owner, siteKey } = it
   // Pine Dental has one of everything, and the client on the call has things that name Pine Dental
   const site = siteSender(baseURL!, siteKey)
@@ -26,13 +26,23 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
   const request = customer.newNode()
   expect((await site.request(request)).status).toBe(201)
   await owner.query(`INSERT INTO site_customers (customer_id, client_id) VALUES ($1, 'pine-dental')`, [customer.customer_id])
+  // Alerts of both: a payment that failed, and a limit with an amount that nobody else has. One of each closed
+  const own = madeUpCustomer({ company: 'Harbor Books', name: 'Maya Ortiz', email: 'maya@harbor.example' })
+  expect((await site.request(own.newCustomer())).status).toBe(201)
+  await owner.query('INSERT INTO site_customers (customer_id, client_id) VALUES ($1, $2)', [own.customer_id, OWN])
+  for (const [client, who, used] of [[OWN, own, 1000.17], ['pine-dental', customer, 1100.17]] as const) {
+    expect((await site.payment(who.payment('failed'))).status).toBe(201)
+    await owner.query(`INSERT INTO node_events (node_id, id, type, data, at) VALUES ($1, md5($1), 'limit_reached', $2, now())`, [`${client}-main`, { limit: 'usd_per_day_per_company', used, value: 900 }])
+    await owner.query(`INSERT INTO alerts (client_id, node_id, kind, level, sure, facts, since, known_at, closed_at, closed_why, seen_at, seen_by)
+      VALUES ($1, $1 || '-main', 'approval', 'warning', 'answered', '{"waiting": 3}', now() - interval '3 hours', now() - interval '3 hours', now() - interval '2 hours', 'not_waiting', now(), $2)`, [client, client === OWN ? 'Joe' : 'Seer only-pine'])
+  }
   const joe = { id: null, name: 'Joe' }
   await addLine(owner, { person: joe, kind: 'x.y', what: 'A line only-pine', client_id: 'pine-dental', outcome: 'ok' })
   await addLine(owner, { person: joe, kind: 'x.y', what: 'As for Pine Dental', client_id: OWN, outcome: 'ok' })
   await owner.query(`INSERT INTO notes (id, client_id, body, person) VALUES ('n1', 'pine-dental', 'Note only-pine', 'Joe'), ('n2', $1, 'Knows somebody at Pine Dental', 'Joe')`, [OWN])
   const { rows } = await owner.query<{ word: string }>(
     `SELECT unnest(ARRAY[id, name]) AS word FROM clients WHERE id <> $1 UNION SELECT id FROM nodes WHERE client_id <> $1 UNION SELECT unnest(ARRAY[name, email]) FROM contacts WHERE client_id <> $1`, [OWN])
-  const marks = ['only-pine', request.request_id, customer.customer_id, ...rows.map((r) => r.word.toLowerCase())]
+  const marks = ['only-pine', '$1100.17', request.request_id, customer.customer_id, ...rows.map((r) => r.word.toLowerCase())]
   const found = (text: string) => marks.filter((mark) => text.toLowerCase().includes(mark))
 
   await virtualPasskeys(page)
@@ -63,7 +73,14 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
   await page.getByRole('main').getByRole('link', { name: 'Pine Dental' }).click()
   await page.locator('a[href*="/nodes/pine-dental-main/runs/"]').first().click()
   await expect(page).toHaveURL(/runs\/[0-9a-f]{32}$/)
-  const before = ['/clients/pine-dental', '/nodes?q=pine-dental', '/nodes/pine-dental-main/runs?status=failed', new URL(page.url()).pathname, '/record?client=pine-dental&node=pine-dental-main', '/requests', `/requests/${request.request_id}`, '/setups', '/pine-dental']
+  // Alerts have no page of their own: they're on Home, and on the page of a client and of a node
+  const alerts = page.getByRole('region', { name: 'Alerts' })
+  const count = async () => Number(/^(\d+) open alert/.exec(await page.locator('#alert-count').textContent() ?? '')?.[1])
+  await page.goto('/')
+  await settled(page)
+  await expect(alerts).toContainText('$1100.17')
+  const openOfAll = await count()
+  const before = ['/clients/pine-dental', '/nodes/pine-dental-main', '/nodes?q=pine-dental', '/nodes/pine-dental-main/runs?status=failed', new URL(page.url()).pathname, '/record?client=pine-dental&node=pine-dental-main', '/requests', `/requests/${request.request_id}`, '/setups', '/pine-dental']
   for (const address of before) { await page.goto(address); await settled(page) }
   const second = await context.newPage()
   await second.goto('/clients')
@@ -78,6 +95,23 @@ test('nothing of another client is anywhere in the call view', async ({ page, co
   await expect(page.getByRole('region', { name: 'Call view' })).toBeVisible()
   await settled(page)
   await look('just after it was turned on')
+  for (const address of ['/', `/clients/${OWN}`, `/nodes/${OWN}-main`]) {
+    await page.goto(address)
+    await settled(page)
+    await expect(alerts, address).toContainText('$1000.17')
+    await alerts.getByText(/^Closed by themselves/).click()
+    await expect(alerts.getByRole('list', { name: 'Closed alerts' }).getByRole('listitem'), address).toHaveCount(1)
+    await look(`alerts at ${address}`)
+  }
+  await page.goto('/')
+  await settled(page)
+  // The number in the menu is of this client only
+  const openOfOwn = await alerts.getByRole('list', { name: 'Open alerts' }).locator('> li').count()
+  expect(await count()).toBe(openOfOwn)
+  expect(openOfOwn).toBeGreaterThan(1)
+  expect(openOfOwn).toBeLessThan(openOfAll)
+  await page.goto(`/clients/${OWN}`)
+  await settled(page)
   await expect(second.getByRole('region', { name: 'Call view' })).toBeVisible()
   await settled(second)
   await look('the other tab', second)
