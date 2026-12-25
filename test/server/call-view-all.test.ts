@@ -15,13 +15,15 @@ import { Browser, server, type Answer } from './helpers.ts'
 
 const OWN = 'harbor-books'
 const OTHERS = ['pine-dental', 'northwind-repairs', 'old-mill']
+/** What a company used, in the alert about a limit: alerts hold no words of anybody, so their numbers tell them apart. */
+const amount = (client: string) => 1000.17 + 100 * [OWN, ...OTHERS].indexOf(client)
 const hex = () => randomBytes(16).toString('hex')
 const ME = { id: 'me', name: 'Joe' }
 
 /** What a request can name. */
-type Ids = Record<'client' | 'node' | 'run' | 'contact' | 'note' | 'problem' | 'request' | 'setup' | 'deletion' | 'action' | 'call', string>
+type Ids = Record<'client' | 'node' | 'run' | 'contact' | 'note' | 'problem' | 'request' | 'setup' | 'deletion' | 'action' | 'call' | 'alert', string>
 const PARAMS: Record<string, keyof Ids | { is: string }> = {
-  client: 'client', node: 'node', run: 'run', contact: 'contact', note: 'note', problem: 'problem', request: 'request', setup: 'setup', deletion: 'deletion', id: 'action', step: { is: 'choices' },
+  client: 'client', node: 'node', run: 'run', contact: 'contact', note: 'note', problem: 'problem', request: 'request', setup: 'setup', deletion: 'deletion', alert: 'alert', id: 'action', step: { is: 'choices' },
 }
 const contact = { name: 'New Person', role: '', email: '', phone: '', reach: '' }
 const credential = { id: 'AAAA', rawId: 'AAAA', type: 'public-key', response: { clientDataJSON: 'AAAA', authenticatorData: 'AAAA', signature: 'AAAA' } }
@@ -37,6 +39,7 @@ const INPUTS: Record<string, (ids: Ids) => object[]> = {
   'post /api/auth/again/verify': () => [{ response: credential }],
   'get /api/nodes/:node/runs': () => [{}, { status: 'failed' }],
   'get /api/nodes/:node/metrics': () => [{}, { range: '7d' }],
+  'get /api/alerts': (i) => [{}, { client: i.client }, { node: i.node }, { client: i.client, node: i.node }],
   'post /api/nodes/:node/runs/:run/text': () => [{ reason: 'The client asked' }],
   'post /api/actions/preview': (i) => [
     { type: 'run.stop', node_id: i.node, run_id: i.run }, { type: 'agent.pause', node_id: i.node, agent: null }, { type: 'event_key.add', node_id: i.node, kid, public_key }, { type: 'event_key.retire', node_id: i.node, kid },
@@ -86,6 +89,7 @@ async function rowsOf(clients: string[], people = [ME.id]) {
     payments: await ask('SELECT p.* FROM site_payments p JOIN site_customers c USING (customer_id) WHERE c.client_id = ANY($1) ORDER BY p.event_id'),
     actions: (await s.owner.query(`SELECT * FROM actions WHERE node_id ${of} AND person_id = ANY($2) ORDER BY id`, [clients, people])).rows,
     event_keys: await ask(`SELECT * FROM node_event_keys WHERE node_id ${of} ORDER BY node_id, kid`), events: await ask(`SELECT * FROM node_events WHERE node_id ${of} ORDER BY n`),
+    alerts: await ask('SELECT * FROM alerts WHERE client_id = ANY($1) ORDER BY n'),
     snapshots: await ask(`SELECT * FROM node_snapshots WHERE node_id ${of} ORDER BY node_id`),
   }
 }
@@ -106,7 +110,7 @@ beforeAll(async () => {
     const line = { person: ME, client_id: client, outcome: 'ok' as const }
     const { runs } = (await plainly.get(`/api/nodes/${node}/runs`)).body
     const ids: Ids = {
-      client, node, run: runs.find((r: any) => r.status === 'running')?.id ?? runs[0].id, contact: hex(), note: hex(), problem: hex(), request: '', setup: hex(), deletion: hex(), action: hex(), call: hex(),
+      client, node, run: runs.find((r: any) => r.status === 'running')?.id ?? runs[0].id, contact: hex(), note: hex(), problem: hex(), request: '', setup: hex(), deletion: hex(), action: hex(), call: hex(), alert: '',
     }
     await s.owner.query('INSERT INTO contacts (id, client_id, name, email, phone, reach) VALUES ($1, $2, $3, $4, $5, $6)', [ids.contact, client, `Person ${mark}`, `person@${mark}.example`, `555 ${mark}`, `Reach ${mark}`])
     await s.owner.query('INSERT INTO notes (id, client_id, body, person) VALUES ($1, $2, $3, $4)', [ids.note, client, `Note ${mark}`, 'Joe'])
@@ -118,7 +122,7 @@ beforeAll(async () => {
     const request = customer.newNode()
     ids.request = request.request_id
     await s.owner.query(`INSERT INTO site_requests (request_id, customer_id, kind, contents, contents_sha256, created_at) VALUES ($1, $2, $3, $4, 'x', now())`, [request.request_id, customer.customer_id, request.kind, request])
-    const payment = customer.payment('paid')
+    const payment = customer.payment('failed') // Opens an alert
     await s.owner.query(`INSERT INTO site_payments (event_id, customer_id, contents, contents_sha256, at) VALUES ($1, $2, $3, 'x', now())`, [payment.event_id, customer.customer_id, payment])
     await s.owner.query('INSERT INTO site_customers (customer_id, client_id) VALUES ($1, $2)', [customer.customer_id, client])
     await s.owner.query('INSERT INTO setups (id, client_id, request_id, connection, database, created_by) VALUES ($1, $2, $3, $4, $5, $6)', [ids.setup, client, ids.request, 'full', 'neon', 'Joe'])
@@ -128,7 +132,14 @@ beforeAll(async () => {
     await s.owner.query(`INSERT INTO node_events (node_id, id, type, data, at) VALUES ($1, $2, 'changed', '{}', now())`, [node, hex()])
     await s.owner.query(`INSERT INTO actions (id, person_id, node_id, request, shown, risky, loosens, expires_at) VALUES ($1, 'me', $2, $3, $4, false, false, now() + interval '1 hour')`,
       [ids.action, node, { type: 'run.stop', node_id: node, run_id: ids.run }, { title: `Stop ${mark}`, effects: [] }])
+    // An open alert with an amount that nobody else has, one that was seen, and one that closed
+    await s.owner.query(`INSERT INTO node_events (node_id, id, type, data, at) VALUES ($1, $2, 'limit_reached', $3, now())`,
+      [node, hex(), { limit: 'usd_per_day_per_company', used: amount(client), value: 900 }])
     await plainly.post(`/api/nodes/${node}/refresh`)
+    ids.alert = String((await s.owner.query(`SELECT n FROM alerts WHERE node_id = $1 AND kind = 'limit' AND what = 'usd_per_day_per_company' AND closed_at IS NULL`, [node])).rows[0].n)
+    expect((await s.owner.query(`UPDATE alerts SET seen_at = now(), seen_by = $2 WHERE client_id = $1 AND kind = 'payment' AND closed_at IS NULL`, [client, `Seer ${mark}`])).rowCount).toBe(1)
+    await s.owner.query(`INSERT INTO alerts (client_id, node_id, kind, level, sure, facts, since, known_at, closed_at, closed_why, seen_at, seen_by)
+      VALUES ($1, $2, 'approval', 'warning', 'answered', '{"waiting": 3}', now() - interval '3 hours', now() - interval '3 hours', now() - interval '2 hours', 'not_waiting', now(), $3)`, [client, node, `Closed ${mark}`])
     made[client] = ids
   }
   // Lines about this client whose words name another one, by the name, the id and the node
@@ -143,12 +154,13 @@ beforeAll(async () => {
   await s.owner.query(`INSERT INTO calls (id, client_id, person_id, person, ended_at, notes, outcome) VALUES ('names', $1, 'me', 'Joe', now(), 'Knows Northwind Repairs', 'Fine')`, [OWN])
 
   const own = [...texts(await rowsOf([OWN]))].filter((text) => !/pine|old.mill|northwind/i.test(text))
-  const { snapshots: _, record: lines, ...theirs } = await rowsOf(['pine-dental', 'lakeside-legal', 'northwind-repairs', 'tidy-homes', 'old-mill', 'demo-shop'])
+  const { snapshots: _, alerts, record: lines, ...theirs } = await rowsOf(['pine-dental', 'lakeside-legal', 'northwind-repairs', 'tidy-homes', 'old-mill', 'demo-shop'])
   // Made of plain words that anybody has, such as "Standard", if this client has it too. Hashes and secrets come with the rows, which does no harm
-  marks = [...texts([theirs, lines.map((l) => [l.what, l.reason])])].filter((text) => text.length > 5 && !own.some((o) => o.includes(text)))
+  marks = [...texts([theirs, lines.map((l) => [l.what, l.reason]), alerts.map((a) => a.seen_by)])].filter((text) => text.length > 5 && !own.some((o) => o.includes(text)))
     .filter((text) => !['received', 'changed', 'choices', 'run.stop', 'us-central', 'us-west', 'eu-west', 'Made-up data', 'paused', 'active', 'waiting'].includes(text))
   // Not their runs: below, one is asked for at this client's own node, and then the record rightly has it
   marks = marks.filter((text) => !OTHERS.some((client) => made[client]!.run === text))
+  marks.push(...OTHERS.map((client) => `$${amount(client)}`))
   marks.push(...marks.filter((text) => /^[A-Z][a-z]+ [A-Z][a-z]+$/.test(text)).map((text) => text.replace(' ', '-').toLowerCase()))
 }, 60_000)
 afterAll(() => standin?.close())
@@ -188,15 +200,15 @@ const leaks = (answer: Answer) => {
   const all = `${JSON.stringify(answer.body)}\n${JSON.stringify([...answer.headers])}`.toLowerCase()
   return marks.filter((mark) => all.includes(JSON.stringify(mark).slice(1, -1).toLowerCase()))
 }
-const nothing = (): Ids => ({ ...made[OWN]!, ...Object.fromEntries(Object.keys(made[OWN]!).map((k) => [k, hex()])), client: 'no-client', node: 'no-node' } as Ids)
+const nothing = (): Ids => ({ ...made[OWN]!, ...Object.fromEntries(Object.keys(made[OWN]!).map((k) => [k, hex()])), client: 'no-client', node: 'no-node', alert: '999999' } as Ids)
 
 describe('in the call view of one client', () => {
   test('the marks are found when the view is off, so this test can see a leak', async () => {
     expect(marks.length).toBeGreaterThan(100)
-    for (const some of ['Pine Dental', 'pine-dental-main', 'Lakeside Legal', 'Dr. Lena Park', 'Note only-old-mill', 'person@only-old-mill.example', made['old-mill']!.setup, made['old-mill']!.request]) expect(marks).toContain(some)
+    for (const some of ['Pine Dental', 'pine-dental-main', 'Lakeside Legal', 'Dr. Lena Park', 'Note only-old-mill', 'person@only-old-mill.example', made['old-mill']!.setup, made['old-mill']!.request, 'Seer only-old-mill', 'Closed only-old-mill', '$1300.17']) expect(marks).toContain(some)
     const seen = new Set<string>()
     for (const route of routes().filter((r) => r.method === 'get')) for (const { answer } of await ask(route, made['pine-dental']!, null)) if (leaks(answer).length) seen.add(route.key)
-    for (const key of ['get /api/nodes', 'get /api/clients', 'get /api/home', 'get /api/record', 'get /api/requests', 'get /api/requests/:request', 'get /api/setups', 'get /api/setups/:setup', 'get /api/clients/:client', 'get /api/nodes/:node']) expect(seen).toContain(key)
+    for (const key of ['get /api/nodes', 'get /api/clients', 'get /api/home', 'get /api/record', 'get /api/requests', 'get /api/requests/:request', 'get /api/setups', 'get /api/setups/:setup', 'get /api/alerts', 'get /api/clients/:client', 'get /api/nodes/:node']) expect(seen).toContain(key)
   })
 
   test('every route is refused, narrowed, or about one client, and none gives anything of another', async () => {
@@ -252,6 +264,57 @@ describe('in the call view of one client', () => {
     }
     expect(worked).toBeGreaterThan(40)
   }, 60_000)
+
+  test('alerts: only its own are listed, counted and marked', async () => {
+    const [inside, outside] = [await session(OWN), await session(null)]
+    const get = async (query = '') => (await inside.get(`/api/alerts${query}`)).body
+    const all = await get()
+    const own = (await s.owner.query('SELECT n, closed_at FROM alerts WHERE client_id = $1', [OWN])).rows
+    const ids = (alerts: any[]) => alerts.map((a) => a.id ?? a.n).sort((a, b) => a - b)
+    expect(ids(all.open)).toEqual(ids(own.filter((a) => !a.closed_at)))
+    expect(ids(all.closed)).toEqual(ids(own.filter((a) => a.closed_at)))
+    expect(all.open.length).toBeGreaterThan(1)
+    expect(all.closed.length).toBeGreaterThan(0)
+    expect(all.open_total).toBe(all.open.length)
+    expect((await outside.get('/api/alerts')).body.open_total).toBeGreaterThan(all.open_total + 5)
+    // Asked for another's, it's as for one that isn't there
+    expect(await get('?client=pine-dental')).toEqual(await get('?client=no-client'))
+    expect((await get('?client=pine-dental')).open_total).toBe(0)
+    expect(await get('?node=pine-dental-main')).toEqual(await get('?node=no-node'))
+
+    // Open, seen and closed ones of others, at this client's address and at theirs
+    const before = await rowsOf([OWN, ...OTHERS])
+    const none = await inside.post(`/api/clients/${OWN}/alerts/999999/seen`)
+    expect(none).toMatchObject({ status: 404, body: { code: 'not_found' } })
+    const others = before.alerts.filter((a) => a.client_id !== OWN)
+    expect(others.some((a) => !a.closed_at && !a.seen_at) && others.some((a) => !a.closed_at && a.seen_at) && others.some((a) => a.closed_at)).toBe(true)
+    for (const { n, client_id } of others) {
+      expect(await inside.post(`/api/clients/${OWN}/alerts/${n}/seen`)).toMatchObject({ status: 404, body: none.body })
+      expect(await inside.post(`/api/clients/${client_id}/alerts/${n}/seen`)).toMatchObject({ status: 404, body: { error: 'There is no such client.' } })
+    }
+    expect(await rowsOf([OWN, ...OTHERS])).toEqual(before) // Also no line in the record
+  })
+
+  test('alerts: a look in the view works out no other client\'s, and waits for none', async () => {
+    const [inside, outside] = [await session(OWN), await session(null)]
+    // A look would close this one: the site said nothing about a payment of this client
+    const { rows: [{ n }] } = await s.owner.query(
+      `INSERT INTO alerts (client_id, kind, level, sure, facts, since, known_at) VALUES ('tidy-homes', 'payment', 'bad', 'site', '{"real": true}', now(), now()) RETURNING n`)
+    const open = async () => (await s.owner.query('SELECT closed_at FROM alerts WHERE n = $1', [n])).rows[0].closed_at === null
+    // Somebody is working on another client's node, so a look at everything can't check it
+    const held = await s.owner.connect()
+    try {
+      await held.query('BEGIN')
+      await held.query(`INSERT INTO alert_turns (subject) VALUES ('node pine-dental-main') ON CONFLICT (subject) DO UPDATE SET subject = excluded.subject`)
+      expect((await inside.get('/api/alerts')).body.unchecked).toEqual([])
+      expect(await open()).toBe(true)
+      expect((await outside.get('/api/alerts')).body.unchecked).toMatchObject([{ client_id: 'pine-dental' }])
+      expect(await open()).toBe(false)
+    } finally {
+      await held.query('ROLLBACK')
+      held.release()
+    }
+  })
 
   test('what somebody typed here that names another client is left out, and is back afterwards', async () => {
     const [inside, outside] = [await session(OWN), await session(null)]

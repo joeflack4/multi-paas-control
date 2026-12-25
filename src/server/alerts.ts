@@ -21,9 +21,11 @@ const checkOne = (db: Db, subject: Subject) => tx(db, async (sql) => {
 /** One node, after what is kept of it changed. It never breaks what was being done: the next look works them out again. */
 export const checkNodeAlerts = (db: Db, node: string) => checkOne(db, { node }).catch(failed)
 
-async function checkEach(db: Db): Promise<Subject[]> {
-  const nodes = await db.query<{ id: string }>('SELECT id FROM nodes ORDER BY id')
-  const clients = await db.query<{ id: string }>('SELECT client_id AS id FROM site_customers UNION SELECT client_id FROM alerts WHERE node_id IS NULL AND closed_at IS NULL ORDER BY id')
+async function checkEach(db: Db, only: string | null): Promise<Subject[]> {
+  const nodes = await db.query<{ id: string }>('SELECT id FROM nodes WHERE $1::text IS NULL OR client_id = $1 ORDER BY id', [only])
+  const clients = await db.query<{ id: string }>(
+    `SELECT id FROM (SELECT client_id AS id FROM site_customers UNION SELECT client_id FROM alerts WHERE node_id IS NULL AND closed_at IS NULL) c
+     WHERE $1::text IS NULL OR id = $1 ORDER BY id`, [only])
   const unchecked: Subject[] = []
   for (const subject of [...nodes.rows.map((r) => ({ node: r.id })), ...clients.rows.map((r) => ({ client: r.id }))]) {
     await checkOne(db, subject).catch((error) => { failed(error); unchecked.push(subject) })
@@ -31,18 +33,22 @@ async function checkEach(db: Db): Promise<Subject[]> {
   return unchecked
 }
 
-/** For each database: the look that runs, and the one that waits for it. */
-const looks = new WeakMap<Db, { now?: Promise<Subject[]>; next?: Promise<Subject[]> }>()
+interface Look { now?: Promise<Subject[]>; next?: Promise<Subject[]> }
+/** For each database, and in it for all clients (null) or for one: the look that runs, and the one that waits for it. */
+const looks = new WeakMap<Db, Map<string | null, Look>>()
 /**
  * Every alert, worked out again from what Control has. Asks no node. Some things become a problem only by waiting, such as an approval,
  * so this runs when somebody looks. It's the one function for a timer to call, once Control has one (issue 65). Returns what couldn't be checked.
  * One look at a time: all who ask while one runs share the next one, which sees what they had written.
+ * `only`: the client of the call view. Then no other is looked at: nothing about others changes, and none of them makes the answer slower.
  */
-export function checkAlerts(db: Db): Promise<Subject[]> {
-  const look = looks.get(db) ?? {}
-  looks.set(db, look)
-  if (!look.now) return (look.now = checkEach(db).finally(() => { look.now = undefined }))
-  return (look.next ??= look.now.catch(() => {}).then(() => { look.next = undefined; return checkAlerts(db) }))
+export function checkAlerts(db: Db, only: string | null = null): Promise<Subject[]> {
+  const ofDb = looks.get(db) ?? new Map<string | null, Look>()
+  looks.set(db, ofDb)
+  const look = ofDb.get(only) ?? {}
+  ofDb.set(only, look)
+  if (!look.now) return (look.now = checkEach(db, only).finally(() => { look.now = undefined }))
+  return (look.next ??= look.now.catch(() => {}).then(() => { look.next = undefined; return checkAlerts(db, only) }))
 }
 
 interface Row {
@@ -162,7 +168,7 @@ const name = z.string().min(1).max(80)
 
 export const alertRoutes = () => [
   route('get', '/api/alerts', { role: 'viewer' }, z.strictObject({ client: name.optional(), node: name.optional() }), async ({ db, only }, asked) =>
-    readAlerts(db, only, asked, await checkAlerts(db))),
+    readAlerts(db, only, asked, await checkAlerts(db, only))),
   // The address names the client, so that the call view refuses another's (call-view.ts)
   route('post', '/api/clients/:client/alerts/:alert/seen', { role: 'helper' }, z.strictObject({ client: name, alert: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER) }),
     async ({ db, person }, { client, alert }) => tx(db, async (sql) => {
