@@ -1,5 +1,6 @@
 /** Routes about nodes. The list and one node come from the database. The rest asks the node. */
 import { z } from 'zod'
+import { checkNodeAlerts } from './alerts.ts'
 import type { NodeHint, NodeLine } from '../shared/api.ts'
 import { Agents, Changes, Check, Limits, Metrics, Run, RunStatus, Runs, RunText, Status, View } from '../shared/node-protocol.ts'
 import type { Client, Db } from './db.ts'
@@ -62,7 +63,6 @@ export async function listNodes(db: Client, client: string | null): Promise<Node
 export async function keepAnswer<T>(db: Db, nodeId: string, answer: NodeAnswer<T>, status?: Status): Promise<NodeAnswer<T>> {
   try {
     await writeAnswer(db, nodeId, answer, status)
-    return answer
   } catch (error) {
     // 22, 23 and 54: the value was refused. Anything else is a fault of the database, not of the node
     if (!/^(22|23|54)/.test((error as { code?: string }).code ?? '')) throw error
@@ -70,6 +70,8 @@ export async function keepAnswer<T>(db: Db, nodeId: string, answer: NodeAnswer<T
     await writeAnswer(db, nodeId, bad)
     return bad
   }
+  await checkNodeAlerts(db, nodeId)
+  return answer
 }
 async function writeAnswer(db: Db, nodeId: string, answer: NodeAnswer<unknown>, status?: Status) {
   if (status) {

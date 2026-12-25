@@ -329,11 +329,11 @@ describe('8: the two database users', () => {
       UNION ALL SELECT 'schema CREATE' WHERE has_schema_privilege($1, 'public', 'CREATE') UNION ALL SELECT 'database ' || r FROM unnest(ARRAY['CREATE', 'TEMPORARY']) r WHERE has_database_privilege($1, current_database(), r)`, [user])).rows.map((r) => r.may).sort()
     expect(await may('control_intake')).toEqual(['intake_delete()', 'intake_events()', 'intake_node_key()', 'intake_pass()', 'intake_payment()', 'intake_request()', 'intake_site_key()', 'intake_state()'])
     expect(await may('control_app')).toEqual([
-      'actions INSERT', 'actions SELECT', 'actions UPDATE (state, reason, confirmed_at, finished_at)', 'calls INSERT', 'calls SELECT',
+      'actions INSERT', 'actions SELECT', 'actions UPDATE (state, reason, confirmed_at, finished_at)', 'alerts SELECT', 'alerts UPDATE (seen_at, seen_by)', 'alerts_check_client()', 'alerts_check_node()', 'calls INSERT', 'calls SELECT',
       'calls UPDATE (ended_at, notes, outcome, left_to_do, from_n, to_n)', 'challenges DELETE', 'challenges INSERT', 'challenges SELECT', 'clients INSERT', 'clients SELECT',
       'clients UPDATE (name, plan, state, time_zone, app_url, dashboard_url)', 'contacts DELETE', 'contacts INSERT', 'contacts SELECT', 'contacts UPDATE (name, role, email, phone, reach)',
       'intake_clean()', 'links SELECT', 'node_event_keys INSERT (node_id, kid, public_key)', 'node_event_keys SELECT', 'node_event_keys UPDATE (retired_at)', 'node_events SELECT',
-      'node_keys INSERT (node_id, kid, public_key, secret)', 'node_keys SELECT', 'node_snapshots INSERT', 'node_snapshots SELECT', 'node_snapshots UPDATE', 'nodes INSERT', 'nodes SELECT',
+      'node_keys INSERT (node_id, kid, public_key, secret)', 'node_keys SELECT', 'node_said_off SELECT', 'node_snapshots INSERT', 'node_snapshots SELECT', 'node_snapshots UPDATE', 'nodes INSERT', 'nodes SELECT',
       'notes DELETE', 'notes INSERT', 'notes SELECT', 'notes UPDATE (body, person, changed_at)', 'passkey_uses DELETE', 'passkey_uses INSERT', 'passkey_uses SELECT', 'passkey_uses UPDATE (at)',
       'passkeys SELECT', 'passkeys UPDATE (counter, last_used_at)', 'people SELECT', 'person_turn()', 'problems INSERT', 'problems SELECT', 'problems UPDATE (node_id, title, state, solved_at)',
       'record INSERT', 'record SELECT', 'sessions DELETE', 'sessions INSERT', 'sessions SELECT', 'sessions UPDATE (last_used_at, call_view_client_id)', 'setup_steps INSERT',
@@ -546,7 +546,7 @@ test('a database that already holds odd rows can be brought up to date, and they
     for (const [i, at] of ['2026-12-24T10:00:00Z', '0000-01-01T00:00:00Z', '9999-01-01T00:00:00Z', 'words'].entries()) {
       await owner.query(`INSERT INTO site_requests (request_id, customer_id, kind, contents, contents_sha256) VALUES ($1, 'x', 'new_node', $2, '')`, [`${i}`.repeat(32), { created_at: at }])
     }
-    expect(await migrate(url.href)).toEqual(['006_hardening.sql'])
+    expect(await migrate(url.href)).toEqual(['006_hardening.sql', '007_alerts.sql'])
     expect((await owner.query('SELECT created_at FROM site_requests ORDER BY request_id')).rows.map((r) => r.created_at?.toISOString() ?? null)).toEqual(['2026-12-24T10:00:00.000Z', null, null, null])
     await owner.query(`UPDATE site_requests SET state = 'declined'`)
     expect((await owner.query('SELECT node_id, off FROM node_said_off')).rows).toEqual([{ node_id: 'n', off: true }])
