@@ -56,7 +56,7 @@ A client says "the assistant is broken". The page of one node answers these from
 | One node | Overview (above), Runs, Agents and tools, Limits and cost, Changes, Connection, Record |
 | One run | Step by step, with each rule that applied. Text stays hidden until asked for |
 | Clients, one client | Contacts, plan, notes, calls and fixes, open problems, its nodes |
-| Alerts and incidents | Across clients |
+| Alerts | On Home, and on the client's and node's pages: [alerts.md](alerts.md). No page for incidents yet |
 | Requests | New customers and node requests from the public site |
 | Setups | The checklist for a new node |
 | Record | Who did what, everywhere, with filters |
@@ -64,7 +64,7 @@ A client says "the assistant is broken". The page of one node answers these from
 
 ## Data
 
-Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their time zone), `contacts`, `notes`, `calls`, `nodes`, `node_keys`, `node_snapshots` (the last answer of each node), `node_events`, `actions` (what was shown and confirmed), `record`, `alerts`, `incidents`, `site_requests`, `setups`, `setup_steps`, `changes`.
+Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their time zone), `contacts`, `notes`, `calls`, `nodes`, `node_keys`, `node_snapshots` (the last answer of each node), `node_events`, `actions` (what was shown and confirmed), `record`, `alerts`, `site_requests`, `setups`, `setup_steps`, `changes`.
 
 **Control never stores message text.** It passes through to the page and is gone.
 
@@ -130,7 +130,7 @@ Postgres. Main tables: `people`, `passkeys`, `sessions`, `clients` (with their t
 
 - **Now:** on Joe's computer, with a local Postgres and made-up nodes.
 - **Later:** [hosting.md](hosting.md) compares ways to host client nodes, and says where Control itself should run.
-- **Until it's online, Control is a tool for calls, not a watchman.** Nodes can't send events to a laptop, and nothing looks at them while it's shut. Alerts become real only with the online part and a message to Joe's phone.
+- **Until it's online, Control is a tool for calls, not a watchman.** Nodes can't send events to a laptop, and nothing looks at them while it's shut. [Alerts](alerts.md) are worked out when something arrives or somebody looks. They reach Joe only when he opens the app, until a message goes to his phone (issue 29) and something wakes Control on a timer (issue 65).
 
 ## Stack
 
@@ -150,7 +150,7 @@ TypeScript everywhere. Express, Postgres with plain SQL, zod for every input. Re
 5. **Requests and setups:** what Joe needs to take a client quickly.
 6. The real node side, once it's ready in MultiPaaS.
 7. **A break-in test** by someone who didn't build it.
-8. Online, after Joe's OK. Then **alerts,** with a message to his phone.
+8. Online, after Joe's OK. Then **alerts** (built: [alerts.md](alerts.md)), with a message to his phone (not yet).
 9. **Changes:** update or go back, with the difference shown first. Waits for client files and the deploy workflow in MultiPaaS.
 
 Left for later on purpose, because one person with ten clients doesn't need them yet: a page for incidents (calls and alerts cover it), helpers and their roles beyond what the server already enforces, comparing one client's node with another's.

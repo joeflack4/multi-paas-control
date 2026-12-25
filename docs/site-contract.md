@@ -61,7 +61,7 @@ Answer: 201 (200 if it was sent before) with the state below.
 
 ## Changes of payment
 
-The site sends `POST /intake/v1/site/payment` (`use: request`) with `event_id`, `customer_id`, `plan` (its id or `null`), `payment` and `at` when a payment starts, fails or ends, or the plan changes. Control shows it and alerts Joe. **It never switches a node off by itself.** An event older than the last one for that customer is kept, and doesn't change the shown state.
+The site sends `POST /intake/v1/site/payment` (`use: request`) with `event_id`, `customer_id`, `plan` (its id or `null`), `payment` and `at` when a payment starts, fails or ends, or the plan changes. Control shows it, and keeps an [alert](alerts.md) while the newest word is that it failed. **It never switches a node off by itself.** An event older than the last one for that customer is kept, and doesn't change the shown state.
 
 Answer: 201 with `{"event_id", "taken": true}`. The same `event_id` again gives 200 with the same answer, and changes nothing. With other contents: 409 `different`. A `customer_id` that Control doesn't know: 404 `not_found`, so send that customer's request first, then this again.
 

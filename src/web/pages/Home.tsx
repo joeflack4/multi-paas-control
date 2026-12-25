@@ -5,6 +5,7 @@ import { PROBLEM_STATES, useHome } from '../data/clients.ts'
 import { worstFirst } from '../data/nodes.ts'
 import { useSession } from '../data/auth.ts'
 import { KINDS, useSeen } from '../data/requests.ts'
+import { Alerts } from '../ui/Alerts.tsx'
 import { ErrorBox, Skeleton } from '../ui/basics.tsx'
 import { StateBadge } from '../ui/Badge.tsx'
 import { Boundary } from '../ui/Boundary.tsx'
@@ -27,7 +28,7 @@ export function Home() {
       {home.isPending ? <Skeleton rows={8} /> : null}
       {data ? (
         <>
-          {/* Open alerts go here, above the rest, when they exist. */}
+          <Boundary what="Alerts"><Alerts /></Boundary>
           {data.deletions?.length ? (
             <Boundary on={data}><section>
               <h2>Deleted by the site</h2>

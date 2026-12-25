@@ -167,7 +167,7 @@ describe('a node that can’t be reached closes nothing else', () => {
 })
 
 describe('many failures', () => {
-  test('from the node’s counts: opens at half, stays between a quarter and half, closes below', async () => {
+  test('from the node’s counts: opens at 5 and a quarter, stays while it isn’t few, closes under 3 or one in ten', async () => {
     const w = await world()
     const failed = (n: number) => w.answers({ counts: counts({ failed_24h: n }) })
     await failed(2)
@@ -180,6 +180,15 @@ describe('many failures', () => {
     await failed(2)
     expect(await w.open()).toEqual([])
     expect(await w.kept()).toHaveLength(1)
+    const of = (n: number, runs: number) => w.answers({ counts: counts({ failed_24h: n, runs_24h: runs }) })
+    await w.later('1 hour')
+    await of(5, 21) // Under a quarter
+    expect(await w.open()).toEqual([])
+    await of(30, 100)
+    await of(10, 100)
+    expect(await w.open()).toEqual(['failures'])
+    await of(9, 100)
+    expect(await w.open()).toEqual([])
   })
 
   test('from events: 5 runs in an hour, each run counted once, closed only by a newer answer', async () => {
@@ -189,7 +198,7 @@ describe('many failures', () => {
     await w.sends(...runs.slice(0, 4), { ...runs[0]!, id: hex() })
     expect(await w.open()).toEqual([])
     await w.sends(runs[4])
-    expect((await w.joe.get('/api/alerts')).body.open).toMatchObject([{ kind: 'failures', detail: '5 runs failed in the last hour' }])
+    expect((await w.joe.get('/api/alerts')).body.open).toMatchObject([{ kind: 'failures', detail: '5 runs failed within an hour' }])
     // An hour later there are no events any more. Silence isn't an answer
     await w.owner.query(`UPDATE node_events SET happened_at = DEFAULT, at = at - interval '2 hours'`)
     expect(await w.open()).toEqual(['failures'])

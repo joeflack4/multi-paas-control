@@ -12,7 +12,7 @@ export const useCurrentCall = () =>
 /** A write, and then what may have changed is read again. */
 export async function save<T>(path: string, body: unknown): Promise<T> {
   const answer = await api<T>(path, body)
-  for (const key of ['home', 'clients', 'client', 'call', 'record']) void queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['home', 'clients', 'client', 'call', 'record', 'alerts']) void queryClient.invalidateQueries({ queryKey: [key] })
   return answer
 }
 

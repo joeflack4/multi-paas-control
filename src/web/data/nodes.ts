@@ -19,6 +19,7 @@ export function useRefresh(id: string) {
       queryClient.setQueryData(['node', id], line)
       queryClient.setQueryData<NodeLine[]>(['nodes'], (lines) => lines?.map((old) => (old.id === id ? line : old)))
       void queryClient.invalidateQueries({ queryKey: ['runs', id] })
+      void queryClient.invalidateQueries({ queryKey: ['alerts'] })
       for (const key of ['overview', 'metrics']) void queryClient.invalidateQueries({ queryKey: [key, id] })
     },
   })

@@ -295,6 +295,13 @@ summary { cursor: pointer; }
 .cards .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .cards .done { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .cards summary { cursor: pointer; margin-top: 4px; }
+.cards > li.alert { border-left-width: 4px; }
+.cards > li.alert.bad { border-left-color: var(--bad); }
+.cards > li.alert.warning { border-left-color: var(--warn); }
+.alert .row { align-items: center; justify-content: space-between; margin-top: 8px; }
+.closed { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.side nav a:has(.count) { white-space: nowrap; }
+.count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; font-size: 12px; font-weight: 700; text-align: center; color: var(--bad); background: var(--bad-bg); }
 .typed { white-space: pre-wrap; overflow-wrap: anywhere; }
 .viewbar, .callbar { border: 2px solid var(--info); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 12px; }
 .viewbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; background: var(--info-bg); border-style: dashed; }
