@@ -1,8 +1,7 @@
 # Builds both containers and tries them, with made-up settings. It is pushed nowhere and deploys nothing.
 name: Image
 on:
-  pull_request:
-  push: { branches: [main] }
+  push: { branches: [main], paths-ignore: ["**.md", "docs/**"] }
   workflow_call: # The deploy workflow runs it first
 permissions:
   contents: read

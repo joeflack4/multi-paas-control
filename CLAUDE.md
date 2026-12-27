@@ -9,5 +9,6 @@ Read `docs/plan.md` first. It says what each part is for, and the order.
 - **Text of a client's users** is never stored, logged or put in an error.
 - Zod checks everything that comes in: from pages, nodes and the site. SQL uses parameters.
 - Plain, short English, in the app and docs. Dark mode, and usable at 390 px.
-- Small PRs. Checks must pass. PRs that change something visible need a short demo video in `docs/media/pr/<branch>/`.
+- **Tests:** PRs run no checks on GitHub, to save Actions minutes (Joe, 2026-12-26). Run the tests that matter for your change on your own computer, then merge. GitHub runs them all on `main`: look at that run, and fix `main` first if it fails.
+- Small PRs. Your local tests must pass. PRs that change something visible need a short demo video in `docs/media/pr/<branch>/`.
 - No Claude or AI attribution in commits or PRs.
