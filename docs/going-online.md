@@ -2,7 +2,7 @@
 
 Two ways. **The MVP** (below) is a demo with made-up data, on an existing Google project and a free database. **[Later, for real clients](#later-for-real-clients)** is the proper setup: a project of its own and Google's sign-in gate.
 
-Of this, only the Neon project exists yet. The containers are checked on every pull request ([image.yml](../.github/workflows/image.yml)), with a Postgres of our own. The commands for Google and Neon **have not been run**, except `setup-online.sh --dry-run`.
+Of this, only the Neon project exists yet. The containers are checked on every push to `main` that changes more than docs ([image.yml](../.github/workflows/image.yml)), with a Postgres of our own. The commands for Google and Neon **have not been run**, except `setup-online.sh --dry-run`.
 
 ## The MVP
 
