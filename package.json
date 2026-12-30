@@ -2,7 +2,7 @@
   "name": "multi-paas-control",
   "version": "0.1.0",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "type": "module",
   "engines": {
     "node": ">=22.12"

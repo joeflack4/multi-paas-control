@@ -35,3 +35,7 @@ The made-up nodes have helpers for trying things, such as a node that is down, a
 Checks: `npm test`, `npm run typecheck`, `npm run e2e` (pages with made-up answers) and `npm run e2e:real` (pages, server and made-up nodes together).
 
 **Two parts:** `CONTROL_PART=app` serves the pages, `CONTROL_PART=intake` only what the site and the nodes send to. In development one server is both. Which settings each needs is in [the plan](docs/plan.md#security).
+
+## Licence
+
+[GNU General Public License, version 3](LICENSE). You may use, change and share this, and what you share must stay under the same licence.
