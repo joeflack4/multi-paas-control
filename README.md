@@ -1,6 +1,6 @@
 # MultiPaaS Control
 
-Joe's private app for looking after MultiPaaS clients and the node that runs for each.
+Manages MultiPaaS clients and nodes.
 
 **Live:** https://jf4.dev/multipaas-control, with made-up clients and nodes only. The first visit after a quiet spell is slower. [How it's online, and how to switch it off](docs/going-online.md).
 
