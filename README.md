@@ -4,7 +4,9 @@ Manages MultiPaaS clients and nodes.
 
 **Live:** https://jf4.dev/multipaas-control, with made-up clients and nodes only. The first visit after a quiet spell is slower. [How it's online, and how to switch it off](docs/going-online.md).
 
-**Status:** works, for demos. [Plan](docs/plan.md) · [How it talks to nodes](docs/node-protocol.md) · [How the public site hands over requests](docs/site-contract.md) · [Board](https://jf4.dev/multipaas-control-board)
+**Status:** works, for demos. [Plan](docs/plan.md) · [How it talks to nodes](docs/node-protocol.md) · [How the public site hands over requests](docs/site-contract.md) · [Issues](https://github.com/joeflack4/multi-paas-control/issues)
+
+**For Joe:** the [board](https://jf4.dev/multipaas-control-board), and the [private board](https://jf4.dev/multipaas-control-private-board) with its [private repo](https://github.com/joeflack4/multi-paas-control-private) for security, accounts and hosting.
 
 ## Start it
 

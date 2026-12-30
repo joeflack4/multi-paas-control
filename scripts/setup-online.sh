@@ -25,7 +25,8 @@ setting() {
   value="$(gh variable get "$1" --repo "$REPO" 2>/dev/null || true)"
   printf '%s' "${value:-$2}"
 }
-P="$(setting CONTROL_GCP_PROJECT_ID portfolio-demos-517703)"
+P="$(setting CONTROL_GCP_PROJECT_ID "${CONTROL_GCP_PROJECT_ID:-}")"
+[ -n "$P" ] || { echo "Say which Google project: set the repository variable CONTROL_GCP_PROJECT_ID, or the same name in your shell" >&2; exit 1; }
 REGION="$(setting CONTROL_GCP_REGION us-central1)"
 SERVICE="$(setting CONTROL_SERVICE multipaas-control)"
 INTAKE_SERVICE="$(setting CONTROL_INTAKE_SERVICE multipaas-control-intake)"

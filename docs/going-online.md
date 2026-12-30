@@ -8,9 +8,9 @@ Of this, only the Neon project exists yet. The containers are checked on every p
 
 | What | Where |
 |---|---|
-| `multipaas-control` | For people (`CONTROL_PART=app`): `https://multipaas-control-358109219573.us-central1.run.app`. Cloud Run, project `portfolio-demos-517703`, region `us-central1`. Open to the internet: the app's passkey sign-in is the gate |
-| `multipaas-control-intake` | For nodes and the public site (`CONTROL_PART=intake`): `https://multipaas-control-intake-358109219573.us-central1.run.app`. They send to `/intake/v1/` there. Takes signed passes only |
-| `multipaas-control-demo-nodes` | The seven made-up nodes: `https://multipaas-control-demo-nodes-358109219573.us-central1.run.app`. It refuses everything without a pass signed by Control |
+| `multipaas-control` | For people (`CONTROL_PART=app`): https://jf4.dev/multipaas-control. Cloud Run, region `us-central1`, in a Google project shared with other demos. Open to the internet: the app's passkey sign-in is the gate |
+| `multipaas-control-intake` | For nodes and the public site (`CONTROL_PART=intake`), at its own address. They send to `/intake/v1/` there. Takes signed passes only |
+| `multipaas-control-demo-nodes` | The seven made-up nodes, at their own address. It refuses everything without a pass signed by Control |
 | Database | A free Neon project, `multipaas-control`, database `neondb`, owner `neondb_owner` |
 
 The first two are one image. All run from 0 instances with 512 Mi: at most 1, and 2 for the intake, with 20 requests at once. The intake has its own identity, which can read its database address and nothing else: it has no key of any node. **Made-up data only.** Nothing here may hold a real client.
@@ -149,24 +149,7 @@ On a direct `run.app` address, with no load balancer, `1` is right. Google's doc
 
 ### What is weaker than it should be
 
-For the security email.
-
-- **The intake's database user has no table,** only a few functions, but whoever takes over the intake can make up events for a node until its password is changed.
-- **The address is public, with no gate in front.** Anyone can reach the sign-in page and the sign-in routes, and on its own address the intake. Only the app's own checks stand there. No firewall or bot protection.
-- **The Google project is shared with other demos.** Its owners can read everything. `demo-deployer` has `run.admin` on the whole project and can be used from the `main` branch of any of Joe's repositories: it can't read our secrets through that right, but it can delete our services or put another program at the same address, where passkeys are still accepted by the browser. The default compute account has `Editor`, which can act as other accounts, ours too.
-- **Node keys are not in a key service.** They are encrypted with a key in Secret Manager. Whoever takes over the running app, or can deploy to it, can read all of them.
-- **Whoever can change `deploy.yml` or the code on `main` and start the workflow** can run any code with Control's secrets.
-- **Free database plan:** only a short history to go back to, no backups of our own, no tried restore. No list of allowed addresses: the password is all that protects it.
-- **The passwords were set with `ALTER ROLE`,** so they could be in the database's statement log at Neon.
-- **The limits on tries are counted in memory,** for each address. A restart forgets them, and many addresses get many tries.
-- **Strangers can cost something:** `/api/health` and the sign-in routes use the database, which wakes it and uses the free hours. Cloud Run's cost is held down by one instance for each service, two for the intake. No budget alert was set here.
-- **The demo nodes are public.** Without Control's pass they give out one line of text, but anyone can keep their one instance busy. They forget every change when they sleep, and send events only while awake.
-- **Nothing runs on a timer while Control sleeps:** old intake rows are cleaned only at start. Nobody is told when something breaks or is attacked.
-- **One owner, one passkey.** A lost one needs the command line and the database owner's address.
-- **The first owner's link passes through the coordinator's session.**
-- **Images** are not scanned. Their base is pinned by digest, so its security fixes come only when somebody changes the digest.
-- **The deploy check asks `checkip.amazonaws.com`** (or `api.ipify.org`) for the runner's own address.
-- **Who read a secret** is not logged, unless data access logs are switched on.
+The list is kept in the [private notes](https://github.com/joeflack4/multi-paas-control-private/blob/main/docs/online-demo.md), with the addresses and account names of the demo. In short: this is a demo with made-up data, in a project shared with other demos, with no gate in front of the app's own sign-in, on a free database. What must change before a real client is under [Later, for real clients](#later-for-real-clients).
 
 ### Switching it off
 

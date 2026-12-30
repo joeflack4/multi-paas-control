@@ -14,6 +14,16 @@ Read `docs/plan.md` first. It says what each part is for, and the order.
 - No Claude or AI attribution in commits or PRs.
 
 ## Tickets
+There are two project boards. This repo is public, so choose the place for each issue before you write it:
+
+| Board | For | Issues are in |
+|---|---|---|
+| [jf4.dev/multipaas-control-board](https://jf4.dev/multipaas-control-board) (project 30) | Features, bugs and ideas. Everybody can read the issues | `joeflack4/multi-paas-control` |
+| [jf4.dev/multipaas-control-private-board](https://jf4.dev/multipaas-control-private-board) (project 38) | Open security weaknesses, and accounts, hosting and client setup | [`joeflack4/multi-paas-control-private`](https://github.com/joeflack4/multi-paas-control-private) |
+
+- When unsure, use the private one: an issue can move from there to here by writing it again, but what was public stays known.
+- Write every issue, PR, commit and log here as public text. Addresses, account names and the list of what is weak in the online demo are in the private repo's `docs/online-demo.md`.
+- When a weakness is fixed, say so here without the details that would help somebody else's attack.
 - When you start work on a GitHub issue, set its project board Status to "In Progress".
 - When it is merged or closed, set its Status to "Done".
 - Push your work and merge your own PRs once your local tests pass, unless Joe asked otherwise. Changes to sign-in, account deletion, secrets or personal data get a separate review by another agent before merging.
